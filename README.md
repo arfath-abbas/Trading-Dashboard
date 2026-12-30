@@ -2,17 +2,19 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 0 (project skeleton and CI). Features, architecture diagram, demo and measured numbers will be added as they're built.
+> **Status:** milestone 1 (walking skeleton): one bot trades one instrument, and its trades flow engine → Kafka → gateway → Redis + WebSocket → a live row in Angular. Features, architecture diagram, demo and measured numbers will be added as they're built.
 
 ## Layout
 
 | Folder | What it is |
 |---|---|
+| `backend/contracts` | Data shared by engine and gateway: Kafka message records and the instrument list |
 | `backend/engine-core` | Plain-Java order books and matching logic (no Spring), unit tested and benchmarked on its own |
 | `backend/engine-service` | Spring Boot app that runs the order books and bots, and publishes trades and prices to Kafka |
 | `backend/gateway-service` | Spring Boot app the browser talks to: login, order REST API, live WebSocket updates, Redis and Postgres |
 | `frontend` | Angular app |
 | `docker-compose.yml` | Kafka, Redis and Postgres for local development |
+| `scripts` | `dev-up.ps1` / `dev-down.ps1`: the same services with plain Podman on Windows (no compose tool needed) |
 | `docs` | Project notes and decisions |
 
 ## Prerequisites
@@ -23,10 +25,16 @@ A real-time Angular trading dashboard backed by its own Spring Boot **order matc
 
 ## Run locally
 
-1. Start Kafka, Redis and Postgres:
+1. Start Kafka, Redis and Postgres, either with a compose tool:
 
    ```sh
    podman compose up -d
+   ```
+
+   or, on Windows without one (safe to run again; does nothing if already running):
+
+   ```powershell
+   .\scripts\dev-up.ps1          # stop with .\scripts\dev-down.ps1 [-StopMachine]
    ```
 
 2. Build the backend once, then start each service (in separate terminals, from `backend/`):
@@ -44,10 +52,12 @@ A real-time Angular trading dashboard backed by its own Spring Boot **order matc
    npm start                                    # http://localhost:4200
    ```
 
+   The dev server forwards `/api` and `/ws` to the gateway, so open http://localhost:4200 and the NOVA row updates live.
+
 ## Tests
 
 ```sh
-cd backend && ./mvnw verify          # unit tests + JaCoCo coverage report
+cd backend && ./mvnw verify          # unit + Testcontainers tests (needs Podman/Docker running) + JaCoCo report
 cd frontend && npm test -- --watch=false
 ```
 

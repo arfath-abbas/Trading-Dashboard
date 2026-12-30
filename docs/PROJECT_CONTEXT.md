@@ -6,8 +6,9 @@ Update this file after every decision.
 ## Status
 
 - **Phase:** building. Owner said "go ahead" on 30 Dec 2026.
-- **Milestone 0 (skeleton + CI): built and verified locally** (backend `mvnw verify` green, Angular build + Vitest green, Kafka/Redis/Postgres images start and pass health checks). Not yet committed or run on GitHub Actions; the owner does all git actions.
-- Next: milestone 1 (walking skeleton).
+- **Milestone 0 (skeleton + CI): done.** Verified locally, committed and pushed by the owner (commit `47558a8`, personal identity), and GitHub Actions CI run #1 passed (45 s). The owner does all git actions.
+- **Milestone 1 (walking skeleton): built and verified locally** on 30 Dec 2026: 31 backend tests (incl. Testcontainers Kafka/Redis) and 10 Angular tests pass; live run showed bot trades reaching the browser through the dev-server proxy every ~200 ms and the latest price saved in Redis. Not yet committed by the owner.
+- Next: milestone 2 (full matching engine core).
 
 ## About the owner
 
@@ -62,10 +63,14 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 21 | Charts: **TradingView Lightweight Charts** (free, Apache 2.0, built for candlestick charts, canvas-based, small). Its licence requires crediting TradingView, so keep its default attribution logo on | Made for financial charts and fast; free |
 | 22 | Tests and Angular version: **Playwright** for end-to-end tests; **Vitest** for Angular unit tests (Angular CLI default since v21); backend **JUnit 5 + Testcontainers**. Use the **latest stable Angular** at setup (v22, released June 2026; re-check), standalone components, OnPush/zoneless | Playwright is free, multi-browser, runs in GitHub Actions and can wait for live WebSocket data; Vitest is Angular's current default |
 | 23 | Visual style: **dark "modern trading terminal"** look with our own design tokens (CSS variables), not the default Angular Material look. Angular CDK for behaviour only. Monospaced numbers so digits line up (e.g. JetBrains Mono, free) plus a clean text font (e.g. Inter, free). Up/down shown with **colour plus arrow/sign** (never colour alone), WCAG AA contrast | Distinctive rather than template-looking; accessible for colour-blind users |
-| 26 | **Dark and light themes with a toggle** (owner's decision, replaces "dark only" in #23). First visit follows the device's setting (`prefers-color-scheme`); the user's choice is remembered in the browser (localStorage). Both themes come from the same design tokens; charts switch colours too; both themes must pass WCAG AA contrast, including the up/down flashes | Owner wants users to choose; CSS-variable tokens make a second theme cheap |
 | 24 | Order of work: **walking skeleton first**, then widen (see Milestones). Rejected: building layer by layer (integration problems found late) and UI-first with fake data (conflicts with #6) | Something real and demoable early; proves the whole pipeline before scaling |
 | 25 | CI from day one: GitHub Actions builds and tests on every push from milestone 0 | Catches breakage early; recruiters see green builds |
+| 26 | **Dark and light themes with a toggle** (owner's decision, replaces "dark only" in #23). First visit follows the device's setting (`prefers-color-scheme`); the user's choice is remembered in the browser (localStorage). Both themes come from the same design tokens; charts switch colours too; both themes must pass WCAG AA contrast, including the up/down flashes | Owner wants users to choose; CSS-variable tokens make a second theme cheap |
 | 27 | Backend split (Kiro's pick at "go ahead"; owner may override): Maven multi-module `backend/` with **`engine-core`** (plain Java, no Spring: books + matching, unit tests, JMH), **`engine-service`** (Spring Boot, port 8081: runs the books and bots in-process, publishes trades/prices to Kafka) and **`gateway-service`** (Spring Boot, port 8080: guest login/JWT, order REST API, WebSocket, Redis, Postgres). Base package `io.github.arfathabbas.trading`. Spring Boot 4.2.1, Java 25, Maven wrapper | Matching logic testable and benchmarkable without Spring; only two JVMs on the shared free server |
+| 28 | **No compose provider on the owner's laptop** (owner's decision). Kafka, Redis and Postgres are started one by one with `podman run`; a small PowerShell helper script with those commands is added in milestone 1. `docker-compose.yml` stays in the repo for other machines and recruiters, and must be kept in step with the script | Avoids installing extra software on the BT laptop |
+| 29 | WebSocket protocol: **plain WebSocket with our own small JSON messages** (no STOMP). The browser sends one message with its full list of visible instruments (replaces the previous list). The server sends **one batch every ~100 ms containing only the latest price per changed row** (conflation). We handle reconnect and heartbeat ourselves | Batching + conflation is the core performance story; STOMP's one-channel-per-row model fits a scrolling table badly |
+| 30 | Kafka message format: **JSON**, defined as Java records in a small shared module. Switch to Protobuf later only if the performance report shows JSON is a bottleneck | Readable, easy to debug, no extra servers; a later switch would be backed by measurements |
+| 31 | Day-to-day testing: **local, with one-command scripts** `scripts/dev-up.ps1` (starts the Podman machine and Kafka/Redis/Postgres; does nothing if already running) and `scripts/dev-down.ps1`. Run once per laptop session. Once the shared server exists, also deploy there after each milestone as a final check. Rejected: server-only testing (server not set up yet; minutes per try; unfinished code public) | Keeps the fast laptop loop without repeated manual Podman steps (owner's concern) |
 
 ## Built so far (milestone 0)
 
@@ -74,6 +79,16 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - `docker-compose.yml`: Kafka 4.4.0 (KRaft, single node), Redis 8.12 (no persistence), Postgres 18. Ports bound to 127.0.0.1, overridable (`KAFKA_PORT`, `REDIS_PORT`, `POSTGRES_PORT`) in case other projects use the defaults. Dev-only credentials `trading`/`trading`.
 - `.github/workflows/ci.yml`: backend `mvnw verify` (Temurin 25) + coverage artifact; frontend `npm ci`, tests, build (Node 24).
 - Root `README.md`, `.gitignore`, `.gitattributes` (LF in repo, CRLF for `.cmd`).
+
+## Built so far (milestone 1, walking skeleton)
+
+- `scripts/dev-up.ps1` / `dev-down.ps1` (+ `podman-common.ps1`): start/stop Podman machine and containers `td-kafka`, `td-redis`, `td-postgres` (volumes `td-kafka-data`, `td-postgres-data`). Works in Windows PowerShell 5.1 and 7.
+- `backend/contracts` (new module): `TradeEvent` (prices as `long` cents), `Topics.TRADES = "trades"`, `Instrument`, `Instruments.all()` (one instrument `NOVA` for now; replaced by the seeded 10,000 in milestone 3). Both services read the instrument list from here.
+- `engine-core`: `OrderBook` with limit orders only, price-time priority, partial fills, trades at the waiting order's price. Not thread-safe by design.
+- `engine-service`: `MatchingEngine` (one book per instrument, one lock), `SimpleBot` (seeded random limit orders within ±0.5% of last price, every `engine.bot.interval` = 200 ms), `KafkaTradePublisher` (key = symbol, plain JSON without type headers, `linger.ms=5`). Topic `trades` created with 3 partitions.
+- `gateway-service`: Kafka listener → `PriceBoard` (latest row per symbol + changed set = conflation) → `PriceBroadcaster` every `gateway.flush-interval` = 100 ms saves changed rows to Redis (`price:<symbol>`, one MSET) and pushes them over `/ws/prices` (`PriceStreamHandler`). Subscribe message replaces the whole list; snapshot on subscribe; invalid messages close the socket (1007); max 200 symbols (1008); 16 KB max message; allowed origins `gateway.allowed-origins` (default `http://localhost:4200`); slow clients dropped (5 s / 512 KB). Restores last prices from Redis at startup. `GET /api/instruments`. Bad Kafka messages are skipped (ErrorHandlingDeserializer).
+- `frontend`: lazy-loaded `MarketWatch` page, `MarketStore` (NgRx SignalStore 22), `PriceStreamService` (RxJS `webSocket`, reconnects 1 s → 30 s backoff, re-subscribes on reconnect, live/reconnecting status shown with `role="status"`). Dev-server proxy (`proxy.conf.json`) sends `/api` and `/ws` to the gateway on 8080, so the browser uses one origin. Styling is a placeholder until milestone 5.
+- Known gaps, planned: no cancel yet, so unmatched bot orders pile up in the book (milestone 2/3); a redelivered Kafka trade is counted twice in volume (milestone 4); no heartbeat yet (milestone 4); gateway uses one fixed consumer group `gateway`, so a second gateway instance would split trades instead of each getting all (fine for one instance).
 
 ## Milestones (agreed order)
 
@@ -117,16 +132,17 @@ Stretch goals: amend/IOC/FOK orders.
 - Podman at `%LOCALAPPDATA%\Programs\Podman` (not on PATH), WSL2 machine `podman-machine-default`.
 - The laptop sits behind Zscaler, so network CLI tools may need the CA bundle. Maven: `MAVEN_OPTS` pointing at a truststore copy with the Zscaler root (`%TEMP%\cacerts-zscaler`). npm: `NODE_EXTRA_CA_CERTS`. A first `npm install` can drop with ECONNRESET; a retry worked.
 - npm 11 blocks package install scripts by default (esbuild, lmdb, @parcel/watcher, msgpackr-extract are listed). Build and tests work without them, so they are left unapproved.
-- **Podman has no compose provider** (`podman compose` needs `docker-compose` or `podman-compose`; neither installed, no Python). Until one is installed, the helper services can only be started one by one with `podman run`.
-- Podman machine must be started (`podman machine start`) before use.
-- Git: global identity is the BT work account. This repo needs a personal identity and GitHub credentials (owner to configure; agent never changes git config).
+- **Podman has no compose provider** (`podman compose` needs `docker-compose` or `podman-compose`; neither installed, no Python). Use `scripts/dev-up.ps1` instead (#28, #31).
+- Testcontainers works with Podman on this laptop (it finds Podman's Docker-compatible pipe `npipe:////./pipe/docker_engine`); the Podman machine must be running for `mvnw verify`.
+- Git: global identity is the BT work account. The owner set up `includeIf "gitdir/i:C:/Personal/"` → `C:/Personal/.gitconfig-personal` (personal name/email, GitHub username `arfath-abbas`), covering all three portfolio repos. Agent never changes git config.
 
 ## Open decisions
 
 The original list (big table, live updates, state, order types, bots, login, Postgres, charts/table, e2e tool, visual style, milestones) is all decided (#10–#26).
 
-Left for the design step, before or during milestone 1:
+Left for later design steps:
 
-- How user orders reach the engine (service split itself is decided, #27).
+- How user orders reach the engine (service split itself is decided, #27). Needed by milestone 6.
+- How the engine is threaded for high throughput (currently one lock). Milestone 2/3.
 - Where the risk check and cash/positions live.
 - Exact numbers: demo bot rate, history window, guest expiry, starting cash.

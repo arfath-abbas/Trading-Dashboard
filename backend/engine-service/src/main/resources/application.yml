@@ -1,9 +1,25 @@
 spring:
   application:
     name: engine-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        # Plain JSON without Java class names, so any consumer can read it
+        spring.json.add.type.headers: false
+        # Wait up to 5 ms to send trades in batches
+        linger.ms: 5
 
 server:
   port: 8081
+
+engine:
+  bot:
+    enabled: true
+    interval: 200ms
+    seed: 42
 
 management:
   endpoints:

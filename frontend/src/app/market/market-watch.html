@@ -1,0 +1,51 @@
+<section aria-labelledby="market-watch-title">
+  <header class="heading">
+    <h2 id="market-watch-title">Market watch</h2>
+    <p class="status" [attr.data-status]="store.connection()" role="status">
+      @switch (store.connection()) {
+        @case ('live') { Live }
+        @case ('reconnecting') { Reconnecting… }
+        @default { Connecting… }
+      }
+    </p>
+  </header>
+
+  @if (store.error(); as error) {
+    <p class="error" role="alert">{{ error }}</p>
+  }
+
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Symbol</th>
+        <th scope="col">Name</th>
+        <th scope="col">Sector</th>
+        <th scope="col" class="num">Last</th>
+        <th scope="col" class="num">Last qty</th>
+        <th scope="col" class="num">Volume</th>
+        <th scope="col" class="num">Updated</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of store.rows(); track row.symbol) {
+        <tr>
+          <th scope="row">{{ row.symbol }}</th>
+          <td>{{ row.name }}</td>
+          <td>{{ row.sector }}</td>
+          @if (row.price; as price) {
+            <td class="num">{{ price.lastPriceCents / 100 | number: '1.2-2' }}</td>
+            <td class="num">{{ price.lastQuantity | number }}</td>
+            <td class="num">{{ price.volume | number }}</td>
+            <td class="num"><time [attr.datetime]="price.updatedAt">{{ price.updatedAt | date: 'HH:mm:ss' }}</time></td>
+          } @else {
+            <td class="num" colspan="4">No trades yet</td>
+          }
+        </tr>
+      } @empty {
+        <tr>
+          <td colspan="7">Loading instruments…</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</section>

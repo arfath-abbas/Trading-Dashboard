@@ -19,6 +19,7 @@
     <description>Order matching engine and gateway for the trading dashboard</description>
 
     <modules>
+        <module>contracts</module>
         <module>engine-core</module>
         <module>engine-service</module>
         <module>gateway-service</module>
@@ -31,6 +32,11 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>io.github.arfathabbas.trading</groupId>
+                <artifactId>contracts</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <dependency>
                 <groupId>io.github.arfathabbas.trading</groupId>
                 <artifactId>engine-core</artifactId>

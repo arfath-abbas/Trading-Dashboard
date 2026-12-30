@@ -1,0 +1,33 @@
+// Placeholder styling for the walking skeleton. The real visual style (#23, #26) comes in milestone 5.
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+}
+
+.status {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.error {
+  color: #b00020;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid #ccc;
+  text-align: left;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

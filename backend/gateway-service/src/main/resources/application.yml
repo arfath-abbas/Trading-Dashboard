@@ -1,9 +1,33 @@
 spring:
   application:
     name: gateway-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      # Only live trades matter for the screen; don't replay history for a new consumer group
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # A message that isn't valid JSON is logged and skipped instead of blocking the topic
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.value.default.type: io.github.arfathabbas.trading.contracts.TradeEvent
+        spring.json.use.type.headers: false
+        spring.json.trusted.packages: io.github.arfathabbas.trading.contracts
 
 server:
   port: 8080
+
+gateway:
+  allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:http://localhost:4200}
+  flush-interval: 100ms
+  max-subscribed-symbols: 200
+  kafka:
+    group-id: gateway
 
 management:
   endpoints:
