@@ -2,15 +2,24 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 2. One bot trades one instrument, and its trades flow engine → Kafka → gateway → Redis + WebSocket → a live row in Angular. The order book supports limit orders, market orders and cancels with price-time priority. Features, architecture diagram and demo will be added as they're built.
+> **Status:** milestone 3. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). Trades flow engine → Kafka → gateway → Redis + WebSocket → live rows in Angular. The order book supports limit orders, market orders and cancels with price-time priority. Features, architecture diagram and demo will be added as they're built.
 
 ## Measured so far
 
+On a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25):
+
 | What | Result |
 |---|---|
-| Order book throughput (one thread, JMH, mixed limit/cancel/market flow) | ~8.6 million orders/s on a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25) |
+| Order book throughput (one thread, JMH, mixed limit/cancel/market flow) | ~8.6 million orders/s |
+| Whole engine in stress mode (4 shards, bots flat out, every trade published to Kafka) | ~8.7 million orders/s, ~735,000 trades/s |
 
-Run it yourself: `cd backend && ./mvnw package -DskipTests && java -jar engine-benchmarks/target/benchmarks.jar -prof gc`
+Run them yourself (from `backend/`):
+
+```sh
+./mvnw package -DskipTests
+java -jar engine-benchmarks/target/benchmarks.jar -prof gc
+java -jar engine-service/target/engine-service-0.1.0-SNAPSHOT.jar --spring.profiles.active=stress   # logs orders/s every 10 s
+```
 
 ## Layout
 
@@ -61,7 +70,9 @@ Run it yourself: `cd backend && ./mvnw package -DskipTests && java -jar engine-b
    npm start                                    # http://localhost:4200
    ```
 
-   The dev server forwards `/api` and `/ws` to the gateway, so open http://localhost:4200 and the NOVA row updates live.
+   The dev server forwards `/api` and `/ws` to the gateway, so open http://localhost:4200 and the rows update live.
+
+The engine runs a calm 5,000 orders/s by default. Change it with `ENGINE_BOT_RATE` and `ENGINE_SHARDS`, or use the `stress` profile for no limit.
 
 ## Tests
 

@@ -21,6 +21,11 @@ spring:
 
 server:
   port: 8080
+  # The instrument list is ~1 MB of JSON; gzip makes it a fraction of that
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 2KB
 
 gateway:
   allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:http://localhost:4200}

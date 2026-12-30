@@ -14,6 +14,10 @@
     <p class="error" role="alert">{{ error }}</p>
   }
 
+  @if (store.totalInstruments() > store.rows().length) {
+    <p class="note">Showing the first {{ store.rows().length }} of {{ store.totalInstruments() | number }} instruments.</p>
+  }
+
   <table>
     <thead>
       <tr>

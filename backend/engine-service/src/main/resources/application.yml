@@ -3,9 +3,14 @@ spring:
     name: engine-service
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    admin:
+      # Apply changed topic settings (e.g. retention) to topics that already exist
+      modify-topic-configs: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      compression-type: lz4
+      batch-size: 64KB
       properties:
         # Plain JSON without Java class names, so any consumer can read it
         spring.json.add.type.headers: false
@@ -16,13 +21,19 @@ server:
   port: 8081
 
 engine:
-  bot:
+  # Engine threads; instruments are split evenly between them
+  shards: ${ENGINE_SHARDS:2}
+  bots:
     enabled: true
-    interval: 200ms
+    # Order messages per second across all shards (limit, market and cancel each count).
+    # Calm default for the shared demo server; 0 = as fast as possible (see application-stress.yml)
+    orders-per-second: ${ENGINE_BOT_RATE:5000}
     seed: 42
+    busy-instruments: 300
+    busy-weight: 50
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics

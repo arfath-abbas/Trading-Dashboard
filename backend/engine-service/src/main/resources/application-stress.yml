@@ -1,0 +1,6 @@
+# Stress mode: bots trade as fast as the engine (and Kafka) allow, for benchmarks on a laptop.
+# Run with: --spring.profiles.active=stress   (not for the shared demo server)
+engine:
+  shards: ${ENGINE_SHARDS:4}
+  bots:
+    orders-per-second: 0

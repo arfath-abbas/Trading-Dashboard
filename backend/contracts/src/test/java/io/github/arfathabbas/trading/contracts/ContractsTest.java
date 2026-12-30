@@ -31,9 +31,4 @@ class ContractsTest {
         assertThatIllegalArgumentException().isThrownBy(() -> new TradeEvent("NOVA", 1, 100, 0, now));
     }
 
-    @Test
-    void instrumentListHasUniqueValidSymbols() {
-        assertThat(Instruments.all()).isNotEmpty();
-        assertThat(Instruments.all()).extracting(Instrument::symbol).doesNotHaveDuplicates();
-    }
 }

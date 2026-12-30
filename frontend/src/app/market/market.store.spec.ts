@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { PriceRow } from './market.models';
-import { MarketStore, mergePrices } from './market.store';
+import { INTERIM_VISIBLE_ROWS, MarketStore, mergePrices } from './market.store';
 import { PriceStreamService, reconnectDelayMs } from './price-stream.service';
 import { FakePriceStream, NOVA } from './testing';
 
@@ -81,6 +81,17 @@ describe('MarketStore', () => {
     http.expectOne('/api/instruments').flush('down', { status: 503, statusText: 'Service Unavailable' });
 
     expect(store.error()).toContain('Could not load instruments');
+  });
+
+  it('shows and subscribes to only the first rows of a long list', () => {
+    const many = Array.from({ length: INTERIM_VISIBLE_ROWS + 50 }, (_, i) => ({ ...NOVA, symbol: `S${i}` }));
+
+    store.start();
+    http.expectOne('/api/instruments').flush(many);
+
+    expect(store.rows().length).toBe(INTERIM_VISIBLE_ROWS);
+    expect(store.totalInstruments()).toBe(INTERIM_VISIBLE_ROWS + 50);
+    expect(stream.subscribedSymbols?.length).toBe(INTERIM_VISIBLE_ROWS);
   });
 
   it('starts only once', () => {

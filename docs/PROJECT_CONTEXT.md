@@ -9,8 +9,9 @@ Update this file after every decision.
 - **Milestone 0 (skeleton + CI): done.** Verified locally, committed and pushed by the owner (commit `47558a8`, personal identity), and GitHub Actions CI run #1 passed (45 s). The owner does all git actions.
 - **Milestone 1 (walking skeleton): built and verified locally** on 30 Dec 2026: 31 backend tests (incl. Testcontainers Kafka/Redis) and 10 Angular tests pass; live run showed bot trades reaching the browser through the dev-server proxy every ~200 ms and the latest price saved in Redis.
 - **Milestone 2 (matching engine core): built and verified locally** on 30 Dec 2026: 51 backend tests pass; JMH benchmark measured (see "Measured numbers").
-- Milestones 1 and 2 are not yet committed by the owner (check `git log` before assuming).
-- Next: milestone 3 (10,000 seeded instruments, market makers and takers, adjustable rate).
+- **Milestone 3 (10,000 instruments, market bots, sharded engine): built and verified locally** on 31 Dec 2026: 66 backend tests and 11 Angular tests pass; demo and stress runs measured (see "Measured numbers").
+- Milestones 1–3 are not yet committed by the owner (check `git log` before assuming).
+- Next: milestone 4 (gateway: de-duplication, heartbeat, Postgres trades and candles; gateway can't keep up in stress mode, see milestone 3 notes).
 
 ## About the owner
 
@@ -74,6 +75,7 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 30 | Kafka message format: **JSON**, defined as Java records in a small shared module. Switch to Protobuf later only if the performance report shows JSON is a bottleneck | Readable, easy to debug, no extra servers; a later switch would be backed by measurements |
 | 31 | Day-to-day testing: **local, with one-command scripts** `scripts/dev-up.ps1` (starts the Podman machine and Kafka/Redis/Postgres; does nothing if already running) and `scripts/dev-down.ps1`. Run once per laptop session. Once the shared server exists, also deploy there after each milestone as a final check. Rejected: server-only testing (server not set up yet; minutes per try; unfinished code public) | Keeps the fast laptop loop without repeated manual Podman steps (owner's concern) |
 | 32 | Order rules (Kiro's pick in milestone 2; standard exchange behaviour): the engine gives every order its id; **market orders never wait** (unfilled part is cancelled and reported); cancel is by order id and returns false for unknown/filled orders; an id already waiting can't be reused. Engine benchmark mix: 45% limit, 45% cancel, 10% market, book held at ~1,000 orders | Matches how real exchanges behave and keeps the book bounded |
+| 33 | Engine threading (owner's choice): **sharded single-writer threads**. Instruments are split across `engine.shards` threads (`i % shards`); each thread alone owns its order books and the bots for them, so no locks. Order ids per shard: `shard+1`, step `shards`. User orders (milestone 6) will reach a shard through a queue | Uses all CPU cores; no lock contention; well-known exchange design to discuss in interviews |
 
 ## Built so far (milestone 0)
 
@@ -100,12 +102,26 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - `engine-benchmarks` (new module): JMH 1.37, `OrderBookBenchmark.mixedOrderFlow`; built as `backend/engine-benchmarks/target/benchmarks.jar` by the normal build but not run by it. Run with `java -jar engine-benchmarks/target/benchmarks.jar -f 3 -prof gc`. JMH 1.37 prints a harmless `sun.misc.Unsafe` deprecation warning on JDK 25.
 - `engine-service`: `MatchingEngine` now has `submitLimit`/`submitMarket`/`cancel` returning `OrderResult(orderId, trades, leftoverQuantity)`; `SimpleBot` keeps at most 50 waiting orders per instrument by cancelling the oldest.
 
+## Built so far (milestone 3, 10,000 instruments and market bots)
+
+- `contracts`: `Instruments.all()` = 10,000 made-up companies from seed 2026 (`InstrumentGenerator`): invented syllable names + sector word + suffix ("Arar Pharma Inc"), tickers from the name (3–5 letters, unique), 10 sectors, start prices $1–$500 log-uniform, sorted by symbol. `Instruments.generate(count, seed)` for small test lists.
+- `engine-service`: `SimpleBot` removed. `ShardedEngine` (SmartLifecycle) splits instruments over `EngineShard` threads (`engine-shard-N`), each with its own `MatchingEngine` (no locks now), `MarketBots` and `RateLimiter`. `MarketBots`: per instrument one market maker quoting 3 levels each side around a fair price (half-spread 5 bps, min 1 cent; fair price random-walks 5 bps per requote; requote = cancel own orders + place 6), and takers sending market orders of 1–100 shares; each step picks an instrument by weight (300 busy instruments chosen from the seed get weight 50) and does a taker order or a requote 50/50. Makers alone never trade with each other; every trade is a taker hitting a maker.
+- Settings: `engine.shards` (default 2, `ENGINE_SHARDS`), `engine.bots.orders-per-second` (default 5,000, `ENGINE_BOT_RATE`; 0 = no limit), `seed`, `busy-instruments`, `busy-weight`. Profile `stress` (`--spring.profiles.active=stress`): 4 shards, no limit. `EngineStats` logs orders/s and trades/s every 10 s and exposes `engine.orders` / `engine.trades` at `/actuator/metrics`.
+- Kafka `trades` topic now keeps at most 1 hour or 256 MB per partition (64 MB segments), applied to existing topics too (`spring.kafka.admin.modify-topic-configs`). Producer uses lz4 compression and 64 KB batches.
+- Fixed: the apache/kafka image wrote data to `/tmp` inside the container, not the mounted volume; `KAFKA_LOG_DIRS=/var/lib/kafka/data` added to `docker-compose.yml` and `dev-up.ps1` (the dev container was recreated).
+- `gateway-service`: gzip compression for JSON responses (instrument list 922 KB → 126 KB). Tests use a generated symbol.
+- `frontend` (interim until milestone 5): shows and subscribes to the first 100 instruments only (`INTERIM_VISIBLE_ROWS`) and says "Showing the first 100 of 10,000".
+- Known gaps, planned: in stress mode the gateway consumes ~155k trades/s while the engine produces ~735k/s, so the gateway falls behind (milestone 4: batch consumption and/or publishing conflated prices). Engine JVM used ~1.9 GB in stress with no `-Xmx`; set heap limits before deploying to the shared server (milestone 9). Quiet instruments trade about once a minute at the demo rate.
+
 ## Measured numbers
 
 | What | Result | How / where |
 |---|---|---|
 | Order book throughput, one thread | **~8.6 million orders/s** (±0.8 M, 99.9% CI) | JMH `mixedOrderFlow`, 3 forks × 5 × 2 s; 45% limit / 45% cancel / 10% market; book ~1,000 orders, 14 price levels per side; ~1 trade per 3 orders. Owner's laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25.0.4.1, on battery), 30 Dec 2026 |
 | Memory allocated per order | ~106 bytes | Same run, `-prof gc` |
+| Engine service, demo mode | 5,000 orders/s held exactly; ~430 trades/s | 2 shards, default settings, real Kafka, 31 Dec 2026. A browser watching the first 100 instruments got 35 row updates in 20 s (15 of the 100 changed) |
+| Engine service, stress mode | **~8.7 million orders/s, ~735,000 trades/s**, every trade published to Kafka | 4 shards, `stress` profile, real Kafka, same laptop, steady after ~30 s; ~4.6 CPU cores busy. Orders here are bot messages (a requote is 6 cancels + 6 limits), so not the same mix as the JMH figure |
+| Gateway in stress mode | ~155,000 trades/s consumed (falls behind) | Kafka consumer-group lag grew to ~31 M in 60 s. To fix in milestone 4 |
 
 Laptop numbers vary by power mode (a 1-fork run gave 9.1 M ± 3.3 M). Re-measure on the server before quoting; the engine service's lock and Kafka publishing are not included.
 
@@ -162,7 +178,7 @@ The original list (big table, live updates, state, order types, bots, login, Pos
 Left for later design steps:
 
 - How user orders reach the engine (service split itself is decided, #27). Needed by milestone 6.
-- How the engine service is threaded for 10,000 instruments and stress mode (currently one lock around all books). Milestone 3.
+- How the gateway keeps up in stress mode: batch Kafka consumption, and/or the engine publishing conflated price updates instead of every trade (Postgres still needs every trade for history and candles). Milestone 4.
 - Possible engine speed-ups, only if measurements call for them: primitive-key maps instead of `HashMap<Long, …>`/`TreeMap<Long, …>` (boxing), reusing order objects.
 - Where the risk check and cash/positions live.
 - Exact numbers: demo bot rate, history window, guest expiry, starting cash.

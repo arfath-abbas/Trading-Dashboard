@@ -46,6 +46,8 @@ $services = @(
             '-e', 'KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1',
             '-e', 'KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0',
             '-e', 'KAFKA_HEAP_OPTS=-Xms256m -Xmx512m',
+            # The image writes to /tmp by default; keep data in the volume instead
+            '-e', 'KAFKA_LOG_DIRS=/var/lib/kafka/data',
             'docker.io/apache/kafka:4.4.0'
         )
     },

@@ -3,6 +3,7 @@ package io.github.arfathabbas.trading.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.contracts.TradeEvent;
 import io.github.arfathabbas.trading.contracts.Topics;
 import java.net.URI;
@@ -46,6 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
 class GatewayServiceApplicationTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String SYMBOL = Instruments.all().getFirst().symbol();
 
     @LocalServerPort
     private int port;
@@ -69,30 +71,28 @@ class GatewayServiceApplicationTest {
     }
 
     @Test
-    void instrumentsEndpointListsTheInstruments() {
-        assertThat(mvc.get().uri("/api/instruments"))
-                .hasStatusOk()
-                .bodyJson()
-                .extractingPath("$[0].symbol")
-                .isEqualTo("NOVA");
+    void instrumentsEndpointListsAllTenThousandInstruments() {
+        var response = assertThat(mvc.get().uri("/api/instruments")).hasStatusOk().bodyJson();
+        response.extractingPath("$.length()").isEqualTo(10_000);
+        response.extractingPath("$[0].symbol").isEqualTo(SYMBOL);
     }
 
     @Test
     void tradeOnKafkaReachesSubscribedBrowserAndRedis() throws Exception {
         RecordingClient client = connect("http://localhost:4200");
-        client.send("{\"type\":\"subscribe\",\"symbols\":[\"NOVA\",\"UNKNOWN\",\"bad symbol\"]}");
+        client.send("{\"type\":\"subscribe\",\"symbols\":[\"" + SYMBOL + "\",\"UNKNOWN\",\"bad symbol\"]}");
         assertThat(client.nextMessage().get("type").asString()).isEqualTo("snapshot");
 
-        publish(new TradeEvent("NOVA", 1, 10_250, 7, Instant.parse("2026-12-30T10:00:00Z")));
+        publish(new TradeEvent(SYMBOL, 1, 10_250, 7, Instant.parse("2026-12-30T10:00:00Z")));
 
         JsonNode update = client.nextMessageOfType("updates");
         JsonNode row = update.get("prices").get(0);
-        assertThat(row.get("symbol").asString()).isEqualTo("NOVA");
+        assertThat(row.get("symbol").asString()).isEqualTo(SYMBOL);
         assertThat(row.get("lastPriceCents").asLong()).isEqualTo(10_250);
         assertThat(row.get("lastQuantity").asLong()).isEqualTo(7);
         assertThat(update.get("prices")).hasSize(1);
 
-        assertThat(redis.opsForValue().get("price:NOVA")).contains("\"lastPriceCents\":10250");
+        assertThat(redis.opsForValue().get("price:" + SYMBOL)).contains("\"lastPriceCents\":10250");
         client.session.close();
     }
 

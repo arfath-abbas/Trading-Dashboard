@@ -66,6 +66,17 @@ class MatchingEngineTest {
     }
 
     @Test
+    void orderIdsFollowTheConfiguredStartAndStep() {
+        MatchingEngine shard = new MatchingEngine(
+                List.of(new Instrument("NOVA", "Nova Robotics plc", "Technology", 10_000)),
+                published::add, Clock.fixed(NOW, ZoneOffset.UTC), 2, 3);
+
+        assertThat(shard.submitLimit("NOVA", Side.BUY, 9_000, 1).orderId()).isEqualTo(2);
+        assertThat(shard.submitLimit("NOVA", Side.BUY, 9_000, 1).orderId()).isEqualTo(5);
+        assertThat(shard.submitMarket("NOVA", Side.SELL, 1).orderId()).isEqualTo(8);
+    }
+
+    @Test
     void tradesAreTaggedWithTheirOwnInstrument() {
         engine.submitLimit("ZETA", Side.SELL, 500, 5);
         engine.submitLimit("ZETA", Side.BUY, 500, 5);

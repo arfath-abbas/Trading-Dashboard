@@ -3,12 +3,21 @@ package io.github.arfathabbas.trading.engineservice;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.github.arfathabbas.trading.contracts.Instrument;
+import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.contracts.Topics;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.Config;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.common.config.ConfigResource;
+import org.apache.kafka.common.config.TopicConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -23,7 +32,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Starts the engine against a real Kafka and checks the bot's trades arrive on the topic as JSON. */
-@SpringBootTest(properties = "engine.bot.interval=20ms")
+@SpringBootTest(properties = {"engine.shards=2", "engine.bots.orders-per-second=2000"})
 @AutoConfigureMockMvc
 @Import(TestContainersConfig.class)
 class EngineServiceApplicationTest {
@@ -33,6 +42,17 @@ class EngineServiceApplicationTest {
 
     @Autowired
     private KafkaContainer kafka;
+
+    @Test
+    void tradesTopicKeepsOnlyRecentData() throws Exception {
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            ConfigResource topic = new ConfigResource(ConfigResource.Type.TOPIC, Topics.TRADES);
+            Config config = admin.describeConfigs(List.of(topic)).all().get().get(topic);
+
+            assertThat(config.get(TopicConfig.RETENTION_MS_CONFIG).value()).isEqualTo("3600000");
+            assertThat(config.get(TopicConfig.RETENTION_BYTES_CONFIG).value()).isEqualTo("268435456");
+        }
+    }
 
     @Test
     void healthEndpointReportsUp() {
@@ -59,11 +79,12 @@ class EngineServiceApplicationTest {
         }
 
         ConsumerRecord<String, String> first = received.getFirst();
-        assertThat(first.key()).isEqualTo("NOVA");
+        Set<String> symbols = Instruments.all().stream().map(Instrument::symbol).collect(Collectors.toSet());
+        assertThat(first.key()).isIn(symbols);
         assertThat(first.headers().headers("__TypeId__")).isEmpty();
 
         JsonNode json = JsonMapper.builder().build().readTree(first.value());
-        assertThat(json.get("symbol").asString()).isEqualTo("NOVA");
+        assertThat(json.get("symbol").asString()).isEqualTo(first.key());
         assertThat(json.get("tradeId").asLong()).isPositive();
         assertThat(json.get("priceCents").asLong()).isPositive();
         assertThat(json.get("quantity").asLong()).isPositive();
