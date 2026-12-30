@@ -19,25 +19,64 @@ class MatchingEngineTest {
 
     private final List<TradeEvent> published = new ArrayList<>();
     private final MatchingEngine engine = new MatchingEngine(
-            List.of(new Instrument("NOVA", "Nova Robotics plc", "Technology", 10_000)),
+            List.of(
+                    new Instrument("NOVA", "Nova Robotics plc", "Technology", 10_000),
+                    new Instrument("ZETA", "Zeta Energy plc", "Energy", 500)),
             published::add,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
-    void publishesEachTradeWithSymbolAndTime() {
+    void limitOrderPublishesEachTradeWithSymbolAndTime() {
         engine.submitLimit("NOVA", Side.SELL, 10_050, 10);
 
-        List<TradeEvent> trades = engine.submitLimit("NOVA", Side.BUY, 10_100, 4);
+        OrderResult result = engine.submitLimit("NOVA", Side.BUY, 10_100, 4);
 
         TradeEvent expected = new TradeEvent("NOVA", 1, 10_050, 4, NOW);
-        assertThat(trades).containsExactly(expected);
+        assertThat(result.trades()).containsExactly(expected);
+        assertThat(result.leftoverQuantity()).isZero();
         assertThat(published).containsExactly(expected);
     }
 
     @Test
-    void lastPriceStartsAtTheInstrumentsStartPriceThenFollowsTrades() {
-        assertThat(engine.lastPriceCents("NOVA")).isEqualTo(10_000);
+    void marketOrderReportsWhatCouldNotBeFilled() {
+        engine.submitLimit("NOVA", Side.SELL, 10_050, 3);
 
+        OrderResult result = engine.submitMarket("NOVA", Side.BUY, 5);
+
+        assertThat(result.trades()).extracting(TradeEvent::quantity).containsExactly(3L);
+        assertThat(result.leftoverQuantity()).isEqualTo(2);
+        assertThat(engine.restingOrderCount("NOVA")).isZero();
+    }
+
+    @Test
+    void cancelRemovesAWaitingOrder() {
+        OrderResult waiting = engine.submitLimit("NOVA", Side.BUY, 9_000, 5);
+
+        assertThat(engine.cancel("NOVA", waiting.orderId())).isTrue();
+        assertThat(engine.cancel("NOVA", waiting.orderId())).isFalse();
+        assertThat(engine.restingOrderCount("NOVA")).isZero();
+    }
+
+    @Test
+    void eachOrderGetsANewIdAcrossInstruments() {
+        long first = engine.submitLimit("NOVA", Side.BUY, 9_000, 5).orderId();
+        long second = engine.submitLimit("ZETA", Side.BUY, 400, 5).orderId();
+
+        assertThat(second).isGreaterThan(first);
+    }
+
+    @Test
+    void tradesAreTaggedWithTheirOwnInstrument() {
+        engine.submitLimit("ZETA", Side.SELL, 500, 5);
+        engine.submitLimit("ZETA", Side.BUY, 500, 5);
+
+        assertThat(published).extracting(TradeEvent::symbol).containsExactly("ZETA");
+        assertThat(engine.lastPriceCents("ZETA")).isEqualTo(500);
+        assertThat(engine.lastPriceCents("NOVA")).isEqualTo(10_000);
+    }
+
+    @Test
+    void lastPriceFollowsTrades() {
         engine.submitLimit("NOVA", Side.BUY, 9_990, 5);
         engine.submitLimit("NOVA", Side.SELL, 9_900, 5);
 
@@ -46,13 +85,15 @@ class MatchingEngineTest {
 
     @Test
     void ordersThatDoNotTradePublishNothing() {
-        assertThat(engine.submitLimit("NOVA", Side.BUY, 9_000, 5)).isEmpty();
+        assertThat(engine.submitLimit("NOVA", Side.BUY, 9_000, 5).trades()).isEmpty();
         assertThat(published).isEmpty();
     }
 
     @Test
     void rejectsUnknownSymbols() {
         assertThatIllegalArgumentException().isThrownBy(() -> engine.submitLimit("NOPE", Side.BUY, 100, 1));
+        assertThatIllegalArgumentException().isThrownBy(() -> engine.submitMarket("NOPE", Side.BUY, 1));
+        assertThatIllegalArgumentException().isThrownBy(() -> engine.cancel("NOPE", 1));
         assertThatIllegalArgumentException().isThrownBy(() -> engine.lastPriceCents("NOPE"));
     }
 }

@@ -21,6 +21,7 @@
     <modules>
         <module>contracts</module>
         <module>engine-core</module>
+        <module>engine-benchmarks</module>
         <module>engine-service</module>
         <module>gateway-service</module>
     </modules>

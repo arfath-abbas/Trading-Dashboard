@@ -7,8 +7,10 @@ Update this file after every decision.
 
 - **Phase:** building. Owner said "go ahead" on 30 Dec 2026.
 - **Milestone 0 (skeleton + CI): done.** Verified locally, committed and pushed by the owner (commit `47558a8`, personal identity), and GitHub Actions CI run #1 passed (45 s). The owner does all git actions.
-- **Milestone 1 (walking skeleton): built and verified locally** on 30 Dec 2026: 31 backend tests (incl. Testcontainers Kafka/Redis) and 10 Angular tests pass; live run showed bot trades reaching the browser through the dev-server proxy every ~200 ms and the latest price saved in Redis. Not yet committed by the owner.
-- Next: milestone 2 (full matching engine core).
+- **Milestone 1 (walking skeleton): built and verified locally** on 30 Dec 2026: 31 backend tests (incl. Testcontainers Kafka/Redis) and 10 Angular tests pass; live run showed bot trades reaching the browser through the dev-server proxy every ~200 ms and the latest price saved in Redis.
+- **Milestone 2 (matching engine core): built and verified locally** on 30 Dec 2026: 51 backend tests pass; JMH benchmark measured (see "Measured numbers").
+- Milestones 1 and 2 are not yet committed by the owner (check `git log` before assuming).
+- Next: milestone 3 (10,000 seeded instruments, market makers and takers, adjustable rate).
 
 ## About the owner
 
@@ -71,6 +73,7 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 29 | WebSocket protocol: **plain WebSocket with our own small JSON messages** (no STOMP). The browser sends one message with its full list of visible instruments (replaces the previous list). The server sends **one batch every ~100 ms containing only the latest price per changed row** (conflation). We handle reconnect and heartbeat ourselves | Batching + conflation is the core performance story; STOMP's one-channel-per-row model fits a scrolling table badly |
 | 30 | Kafka message format: **JSON**, defined as Java records in a small shared module. Switch to Protobuf later only if the performance report shows JSON is a bottleneck | Readable, easy to debug, no extra servers; a later switch would be backed by measurements |
 | 31 | Day-to-day testing: **local, with one-command scripts** `scripts/dev-up.ps1` (starts the Podman machine and Kafka/Redis/Postgres; does nothing if already running) and `scripts/dev-down.ps1`. Run once per laptop session. Once the shared server exists, also deploy there after each milestone as a final check. Rejected: server-only testing (server not set up yet; minutes per try; unfinished code public) | Keeps the fast laptop loop without repeated manual Podman steps (owner's concern) |
+| 32 | Order rules (Kiro's pick in milestone 2; standard exchange behaviour): the engine gives every order its id; **market orders never wait** (unfilled part is cancelled and reported); cancel is by order id and returns false for unknown/filled orders; an id already waiting can't be reused. Engine benchmark mix: 45% limit, 45% cancel, 10% market, book held at ~1,000 orders | Matches how real exchanges behave and keeps the book bounded |
 
 ## Built so far (milestone 0)
 
@@ -88,7 +91,23 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - `engine-service`: `MatchingEngine` (one book per instrument, one lock), `SimpleBot` (seeded random limit orders within ±0.5% of last price, every `engine.bot.interval` = 200 ms), `KafkaTradePublisher` (key = symbol, plain JSON without type headers, `linger.ms=5`). Topic `trades` created with 3 partitions.
 - `gateway-service`: Kafka listener → `PriceBoard` (latest row per symbol + changed set = conflation) → `PriceBroadcaster` every `gateway.flush-interval` = 100 ms saves changed rows to Redis (`price:<symbol>`, one MSET) and pushes them over `/ws/prices` (`PriceStreamHandler`). Subscribe message replaces the whole list; snapshot on subscribe; invalid messages close the socket (1007); max 200 symbols (1008); 16 KB max message; allowed origins `gateway.allowed-origins` (default `http://localhost:4200`); slow clients dropped (5 s / 512 KB). Restores last prices from Redis at startup. `GET /api/instruments`. Bad Kafka messages are skipped (ErrorHandlingDeserializer).
 - `frontend`: lazy-loaded `MarketWatch` page, `MarketStore` (NgRx SignalStore 22), `PriceStreamService` (RxJS `webSocket`, reconnects 1 s → 30 s backoff, re-subscribes on reconnect, live/reconnecting status shown with `role="status"`). Dev-server proxy (`proxy.conf.json`) sends `/api` and `/ws` to the gateway on 8080, so the browser uses one origin. Styling is a placeholder until milestone 5.
-- Known gaps, planned: no cancel yet, so unmatched bot orders pile up in the book (milestone 2/3); a redelivered Kafka trade is counted twice in volume (milestone 4); no heartbeat yet (milestone 4); gateway uses one fixed consumer group `gateway`, so a second gateway instance would split trades instead of each getting all (fine for one instance).
+- Known gaps, planned: ~~unmatched bot orders pile up~~ (fixed in milestone 2: the bot cancels its oldest once it has 50 waiting); a redelivered Kafka trade is counted twice in volume (milestone 4); no heartbeat yet (milestone 4); gateway uses one fixed consumer group `gateway`, so a second gateway instance would split trades instead of each getting all (fine for one instance).
+
+## Built so far (milestone 2, matching engine core)
+
+- `engine-core`: `OrderBook(symbol, TradeListener)` with `submitLimit` (returns quantity left waiting), `submitMarket` (returns quantity cancelled), `cancel(orderId)`. Each side is a `TreeMap` of `PriceLevel`s; each level is a doubly linked queue of `RestingOrder`s (O(1) add, take-from-front and cancel); a `HashMap` from id to order. Trades go to the listener as they happen.
+- Tests: hand-written cases (limit, market, cancel, validation) plus `OrderBookRandomTest`, which runs 20,000 random limit/market/cancel orders for each of 5 seeds against a deliberately simple `ReferenceOrderBook` (test code) and checks identical trades, prices and order counts, and that the book is never left crossed.
+- `engine-benchmarks` (new module): JMH 1.37, `OrderBookBenchmark.mixedOrderFlow`; built as `backend/engine-benchmarks/target/benchmarks.jar` by the normal build but not run by it. Run with `java -jar engine-benchmarks/target/benchmarks.jar -f 3 -prof gc`. JMH 1.37 prints a harmless `sun.misc.Unsafe` deprecation warning on JDK 25.
+- `engine-service`: `MatchingEngine` now has `submitLimit`/`submitMarket`/`cancel` returning `OrderResult(orderId, trades, leftoverQuantity)`; `SimpleBot` keeps at most 50 waiting orders per instrument by cancelling the oldest.
+
+## Measured numbers
+
+| What | Result | How / where |
+|---|---|---|
+| Order book throughput, one thread | **~8.6 million orders/s** (±0.8 M, 99.9% CI) | JMH `mixedOrderFlow`, 3 forks × 5 × 2 s; 45% limit / 45% cancel / 10% market; book ~1,000 orders, 14 price levels per side; ~1 trade per 3 orders. Owner's laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25.0.4.1, on battery), 30 Dec 2026 |
+| Memory allocated per order | ~106 bytes | Same run, `-prof gc` |
+
+Laptop numbers vary by power mode (a 1-fork run gave 9.1 M ± 3.3 M). Re-measure on the server before quoting; the engine service's lock and Kafka publishing are not included.
 
 ## Milestones (agreed order)
 
@@ -143,6 +162,7 @@ The original list (big table, live updates, state, order types, bots, login, Pos
 Left for later design steps:
 
 - How user orders reach the engine (service split itself is decided, #27). Needed by milestone 6.
-- How the engine is threaded for high throughput (currently one lock). Milestone 2/3.
+- How the engine service is threaded for 10,000 instruments and stress mode (currently one lock around all books). Milestone 3.
+- Possible engine speed-ups, only if measurements call for them: primitive-key maps instead of `HashMap<Long, …>`/`TreeMap<Long, …>` (boxing), reusing order objects.
 - Where the risk check and cash/positions live.
 - Exact numbers: demo bot rate, history window, guest expiry, starting cash.

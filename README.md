@@ -2,7 +2,15 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 1 (walking skeleton): one bot trades one instrument, and its trades flow engine → Kafka → gateway → Redis + WebSocket → a live row in Angular. Features, architecture diagram, demo and measured numbers will be added as they're built.
+> **Status:** milestone 2. One bot trades one instrument, and its trades flow engine → Kafka → gateway → Redis + WebSocket → a live row in Angular. The order book supports limit orders, market orders and cancels with price-time priority. Features, architecture diagram and demo will be added as they're built.
+
+## Measured so far
+
+| What | Result |
+|---|---|
+| Order book throughput (one thread, JMH, mixed limit/cancel/market flow) | ~8.6 million orders/s on a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25) |
+
+Run it yourself: `cd backend && ./mvnw package -DskipTests && java -jar engine-benchmarks/target/benchmarks.jar -prof gc`
 
 ## Layout
 
@@ -10,6 +18,7 @@ A real-time Angular trading dashboard backed by its own Spring Boot **order matc
 |---|---|
 | `backend/contracts` | Data shared by engine and gateway: Kafka message records and the instrument list |
 | `backend/engine-core` | Plain-Java order books and matching logic (no Spring), unit tested and benchmarked on its own |
+| `backend/engine-benchmarks` | JMH speed benchmarks for the order book |
 | `backend/engine-service` | Spring Boot app that runs the order books and bots, and publishes trades and prices to Kafka |
 | `backend/gateway-service` | Spring Boot app the browser talks to: login, order REST API, live WebSocket updates, Redis and Postgres |
 | `frontend` | Angular app |
