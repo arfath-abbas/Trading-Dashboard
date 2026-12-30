@@ -4,6 +4,7 @@ import { afterNextRender, Component, DestroyRef, inject, OnInit, viewChild } fro
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { combineLatest, debounceTime, switchMap } from 'rxjs';
 import { Instrument, SortKey } from './market.models';
+import { TradingPanel } from '../trading/trading-panel';
 import { MarketRow } from './market-row';
 import { MarketStore } from './market.store';
 
@@ -24,7 +25,7 @@ interface Column {
  */
 @Component({
   selector: 'app-market-watch',
-  imports: [ScrollingModule, MarketRow, DecimalPipe],
+  imports: [ScrollingModule, MarketRow, DecimalPipe, TradingPanel],
   templateUrl: './market-watch.html',
   styleUrl: './market-watch.scss',
 })

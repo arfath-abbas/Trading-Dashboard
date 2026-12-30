@@ -109,7 +109,7 @@ export const MarketStore = signalStore(
     _rows: new Map<string, WritableSignal<RowState | null>>(),
     _pending: new Map<string, PriceRow>(),
     _frame: { scheduled: false },
-    _watched: { key: '' },
+    _watched: { key: '', rows: [] as string[], extra: [] as string[] },
   })),
   withComputed((store) => ({
     totalInstruments: computed(() => store.instruments().length),
@@ -197,6 +197,16 @@ export const MarketStore = signalStore(
 
       const resort = (): void => patchState(store, { sortVersion: store.sortVersion() + 1 });
 
+      /** Extra symbols first, so they're never cut off by the gateway's 200-symbol limit. */
+      const updateWatched = (): void => {
+        const merged = [...new Set([...store._watched.extra, ...store._watched.rows])].slice(0, MAX_WATCHED_SYMBOLS);
+        const key = merged.join(',');
+        if (key !== store._watched.key) {
+          store._watched.key = key;
+          stream.watch(merged);
+        }
+      };
+
       /** Loads all prices and re-sorts; failures are ignored (live updates still fill the rows on screen). */
       const refreshAll = () =>
         http.get<PriceSummary>('/api/prices/summary').pipe(
@@ -219,14 +229,16 @@ export const MarketStore = signalStore(
 
         applySummary,
 
-        /** Streams live updates for exactly these symbols (the rows on screen). */
+        /** Streams live updates for these symbols (the rows on screen), plus those from {@link watchAlso}. */
         watch(symbols: string[]): void {
-          const limited = symbols.slice(0, MAX_WATCHED_SYMBOLS);
-          const key = limited.join(',');
-          if (key !== store._watched.key) {
-            store._watched.key = key;
-            stream.watch(limited);
-          }
+          store._watched.rows = symbols;
+          updateWatched();
+        },
+
+        /** Also streams these symbols wherever the table is scrolled (e.g. the guest's holdings). */
+        watchAlso(symbols: string[]): void {
+          store._watched.extra = symbols;
+          updateWatched();
         },
 
         setSearch(search: string): void {

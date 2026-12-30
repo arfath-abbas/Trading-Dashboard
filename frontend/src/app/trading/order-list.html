@@ -1,0 +1,55 @@
+<section class="card" aria-labelledby="orders-title">
+  <h3 id="orders-title">My orders</h3>
+  @if (rows().length === 0) {
+    <p class="empty">No orders yet.</p>
+  } @else {
+    <table class="mini orders">
+      <thead>
+        <tr>
+          <th scope="col">Time</th>
+          <th scope="col">Order</th>
+          <th scope="col" class="num">Price</th>
+          <th scope="col" class="num">Filled</th>
+          <th scope="col" class="num">Avg</th>
+          <th scope="col">Status</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.order.orderRef) {
+          <tr>
+            <td class="num"><time [attr.datetime]="row.order.createdAt">{{ row.order.createdAt | date: 'HH:mm:ss' }}</time></td>
+            <td>
+              <span class="side" [attr.data-side]="row.order.side === 'BUY' ? 'buy' : 'sell'">
+                {{ row.order.side === 'BUY' ? 'Buy' : 'Sell' }}
+              </span>
+              {{ row.order.symbol }}
+            </td>
+            <td class="num">{{ row.price }}</td>
+            <td class="num">{{ row.filled }}</td>
+            <td class="num">{{ row.average }}</td>
+            <td>
+              <span class="status" [attr.data-status]="row.order.status" [title]="row.order.reason ?? ''">{{ row.status }}</span>
+              @if (row.order.reason && row.order.status !== 'FILLED') {
+                <span class="reason">{{ row.order.reason }}</span>
+              }
+            </td>
+            <td>
+              @if (row.open) {
+                <button
+                  type="button"
+                  class="ghost small"
+                  [disabled]="row.cancelling"
+                  (click)="trading.cancel(row.order.orderRef)"
+                  [attr.aria-label]="'Cancel ' + (row.order.side === 'BUY' ? 'buy' : 'sell') + ' order for ' + row.order.symbol"
+                >
+                  {{ row.cancelling ? 'Cancelling…' : 'Cancel' }}
+                </button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  }
+</section>

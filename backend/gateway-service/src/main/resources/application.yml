@@ -20,6 +20,17 @@ spring:
     listener:
       type: batch
 
+  mvc:
+    # Errors as RFC 9457 problem details (e.g. validation failures)
+    problemdetails:
+      enabled: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
 server:
   port: 8080
   # The instrument list is ~1 MB of JSON; gzip makes it a fraction of that
@@ -36,6 +47,20 @@ gateway:
   kafka:
     prices-group-id: gateway-prices
     history-group-id: gateway-history
+    order-events-group-id: gateway-order-events
+  guests:
+    # A guest account and its token last this long (#17)
+    lifetime: 24h
+    # $100,000 to start, plus 100 shares in each of 5 instruments (#18)
+    starting-cash-cents: 10000000
+    starting-holdings: 5
+    starting-shares: 100
+    per-address-per-hour: 10
+    # Market orders may trade up to 5% away from the current best price (and that much is set aside)
+    market-protection: 0.05
+  security:
+    # Base64, at least 32 bytes. Set it on any real deployment; empty = random key per gateway start
+    jwt-secret: ${GATEWAY_JWT_SECRET:}
   history:
     enabled: ${GATEWAY_HISTORY_ENABLED:true}
     # Parallel writers; the trades topic has 3 partitions, so more than 3 would sit idle

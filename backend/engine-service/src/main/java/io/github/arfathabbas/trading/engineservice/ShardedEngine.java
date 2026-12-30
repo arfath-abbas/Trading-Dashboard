@@ -1,11 +1,15 @@
 package io.github.arfathabbas.trading.engineservice;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
+import io.github.arfathabbas.trading.contracts.OrderCommand;
+import io.github.arfathabbas.trading.contracts.OrderEvent;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.SplittableRandom;
 import org.slf4j.Logger;
@@ -16,10 +20,14 @@ import org.springframework.context.SmartLifecycle;
  * Splits the instruments across {@code engine.shards} single-threaded {@link EngineShard}s and runs
  * them (#33). Instrument {@code i} goes to shard {@code i % shards}, so busy and quiet instruments
  * spread evenly. Each shard hands out order ids {@code shard + 1, shard + 1 + shards, ...}, so ids
- * never clash between shards.
+ * never clash between shards. Users' commands are routed to the shard that owns the instrument.
  *
  * <p>Which instruments are busy is chosen once from the bot seed (#16). The engine's start time is
- * its run id, stamped on every trade so trade ids from different runs never clash.
+ * its run id, stamped on every trade so trade ids from different runs never clash, and announced
+ * with an ENGINE_STARTED event so the gateway can close orders the previous run held (#19).
+ *
+ * <p>Starts before, and stops after, the Kafka listeners (lower lifecycle phase), so no command
+ * arrives before the shards run.
  */
 public class ShardedEngine implements SmartLifecycle {
 
@@ -27,15 +35,21 @@ public class ShardedEngine implements SmartLifecycle {
     private static final long STOP_TIMEOUT_MS = 5_000;
 
     private final List<EngineShard> shards = new ArrayList<>();
+    private final Map<String, EngineShard> shardBySymbol = new HashMap<>();
     private final List<Thread> threads = new ArrayList<>();
+    private final OrderEventPublisher orderEvents;
+    private final Clock clock;
+    private final long runId;
     private volatile boolean running;
 
     public ShardedEngine(List<Instrument> instruments, EngineProperties properties, TradePublisher publisher,
-            PricePublisher pricePublisher, Clock clock) {
+            PricePublisher pricePublisher, OrderEventPublisher orderEvents, Clock clock) {
+        this.orderEvents = orderEvents;
+        this.clock = clock;
+        this.runId = clock.millis();
         int shardCount = properties.shards();
         EngineProperties.Bots bots = properties.bots();
         double[] weights = activityWeights(instruments.size(), bots);
-        long runId = clock.millis();
         long flushNanos = properties.prices().flushInterval().toNanos();
         long fullRefreshNanos = properties.prices().fullRefreshInterval().toNanos();
 
@@ -57,9 +71,12 @@ public class ShardedEngine implements SmartLifecycle {
                     ? new MarketBots(engine, mine, myWeights.stream().mapToDouble(Double::doubleValue).toArray(),
                             new SplittableRandom(bots.seed() + s))
                     : null;
+            UserOrders userOrders = new UserOrders(engine, orderEvents::publish);
             RateLimiter limiter = new RateLimiter(bots.ordersPerSecond() / (double) shardCount);
-            holder[0] = new EngineShard(s, engine, shardBots, limiter, pricePublisher, flushNanos, fullRefreshNanos);
+            holder[0] = new EngineShard(s, engine, shardBots, userOrders, limiter, pricePublisher, flushNanos,
+                    fullRefreshNanos);
             shards.add(holder[0]);
+            mine.forEach(instrument -> shardBySymbol.put(instrument.symbol(), holder[0]));
         }
     }
 
@@ -79,18 +96,29 @@ public class ShardedEngine implements SmartLifecycle {
         return weights;
     }
 
+    /** Hands a user's command to the shard that owns its instrument; any thread may call this. */
+    public void submit(OrderCommand command) {
+        EngineShard shard = command.symbol() == null ? null : shardBySymbol.get(command.symbol());
+        if (shard == null) {
+            orderEvents.publish(OrderEvent.rejected(command, "Unknown instrument", runId, clock.instant()));
+            return;
+        }
+        shard.submit(command);
+    }
+
     @Override
     public synchronized void start() {
         if (running) {
             return;
         }
+        orderEvents.publish(OrderEvent.engineStarted(runId, clock.instant()));
         for (EngineShard shard : shards) {
             Thread thread = new Thread(shard, "engine-shard-" + shard.index());
             threads.add(thread);
             thread.start();
         }
         running = true;
-        log.info("Started {} engine shards", shards.size());
+        log.info("Started {} engine shards (run {})", shards.size(), runId);
     }
 
     @Override
@@ -114,6 +142,15 @@ public class ShardedEngine implements SmartLifecycle {
     @Override
     public boolean isRunning() {
         return running;
+    }
+
+    @Override
+    public int getPhase() {
+        return 0;
+    }
+
+    public long runId() {
+        return runId;
     }
 
     /** Orders sent by all shards since start (limit, market and cancel each count). */

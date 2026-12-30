@@ -1,0 +1,83 @@
+<aside class="panel" aria-labelledby="trading-title">
+  <h2 id="trading-title" class="panel-title">Your trading</h2>
+
+  @if (trading.notice(); as notice) {
+    <p class="notice" role="status">{{ notice }}</p>
+  }
+
+  @if (!trading.signedIn()) {
+    <div class="start">
+      <p>
+        Try the exchange with a demo account: <strong>$100,000</strong> of play money and a few holdings.
+        No sign-up; it lasts 24 hours.
+      </p>
+      <button
+        type="button"
+        class="primary"
+        [disabled]="trading.startingSession()"
+        [attr.aria-busy]="trading.startingSession()"
+        (click)="trading.startDemo()"
+      >
+        @if (trading.startingSession()) {
+          <span class="spinner" aria-hidden="true"></span> Starting…
+        } @else {
+          Start demo
+        }
+      </button>
+    </div>
+  } @else {
+    <section class="card" aria-labelledby="balances-title">
+      <h3 id="balances-title">Balances</h3>
+      <dl class="balances">
+        <div><dt>Cash</dt><dd>{{ cash() }}</dd></div>
+        <div><dt>Available</dt><dd>{{ available() }}</dd></div>
+        <div><dt>Set aside for orders</dt><dd>{{ reserved() }}</dd></div>
+        <div><dt>Holdings value</dt><dd>{{ holdingsValue() }}</dd></div>
+        <div>
+          <dt>Profit / loss</dt>
+          <dd class="pnl" [attr.data-direction]="totalDirection()">{{ totalProfit() }}</dd>
+        </div>
+      </dl>
+    </section>
+
+    <app-order-ticket />
+
+    <section class="card" aria-labelledby="holdings-title">
+      <h3 id="holdings-title">Holdings</h3>
+      @if (holdings().length === 0) {
+        <p class="empty">No shares yet.</p>
+      } @else {
+        <table class="mini">
+          <thead>
+            <tr>
+              <th scope="col">Symbol</th>
+              <th scope="col" class="num">Qty</th>
+              <th scope="col" class="num">Avg cost</th>
+              <th scope="col" class="num">Last</th>
+              <th scope="col" class="num">P/L</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of holdings(); track row.symbol) {
+              <tr>
+                <th scope="row">
+                  <button type="button" class="link" (click)="trading.select(row.symbol)" [attr.aria-label]="'Trade ' + row.symbol">
+                    {{ row.symbol }}
+                  </button>
+                </th>
+                <td class="num">{{ row.quantity }}</td>
+                <td class="num">{{ row.averageCost }}</td>
+                <td class="num">{{ row.last }}</td>
+                <td class="num pnl" [attr.data-direction]="row.direction">{{ row.profit }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+
+    <app-order-list />
+
+    <button type="button" class="ghost end" (click)="trading.endSession()">End demo session</button>
+  }
+</aside>

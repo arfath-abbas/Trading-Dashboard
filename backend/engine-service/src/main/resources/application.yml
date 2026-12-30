@@ -6,6 +6,12 @@ spring:
     admin:
       # Apply changed topic settings (e.g. retention) to topics that already exist
       modify-topic-configs: true
+    consumer:
+      # Users' commands are read as text and parsed by the listener, which skips anything unreadable
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      type: batch
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
@@ -25,6 +31,8 @@ server:
 engine:
   # Engine threads; instruments are split evenly between them
   shards: ${ENGINE_SHARDS:2}
+  kafka:
+    orders-group-id: engine-orders
   bots:
     enabled: true
     # Order messages per second across all shards (limit, market and cancel each count).

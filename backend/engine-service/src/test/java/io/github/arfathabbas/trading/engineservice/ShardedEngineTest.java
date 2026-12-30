@@ -32,7 +32,7 @@ class ShardedEngineTest {
             threadsPerSymbol.computeIfAbsent(trade.symbol(), s -> ConcurrentHashMap.newKeySet())
                     .add(Thread.currentThread().getName());
         };
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(3, 20_000, 0), publisher, batch -> { }, Clock.systemUTC());
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(3, 20_000, 0), publisher, batch -> { }, event -> { }, Clock.systemUTC());
 
         engine.start();
         try {
@@ -52,7 +52,7 @@ class ShardedEngineTest {
 
     @Test
     void keepsRoughlyToTheTargetRate() throws InterruptedException {
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 2_000, 0), trade -> { }, batch -> { }, Clock.systemUTC());
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 2_000, 0), trade -> { }, batch -> { }, event -> { }, Clock.systemUTC());
 
         engine.start();
         long startOrders;
@@ -82,7 +82,7 @@ class ShardedEngineTest {
     @Test
     void withBotsDisabledNothingTrades() throws InterruptedException {
         EngineProperties properties = new EngineProperties(2, new EngineProperties.Bots(false, 0, 1, 0, 1), PRICES);
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties, trade -> { }, batch -> { }, Clock.systemUTC());
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties, trade -> { }, batch -> { }, event -> { }, Clock.systemUTC());
 
         engine.start();
         Thread.sleep(200);

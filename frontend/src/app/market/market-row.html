@@ -1,4 +1,8 @@
-<span role="rowheader" class="cell symbol">{{ instrument().symbol }}</span>
+<span role="rowheader" class="cell symbol">
+  <button type="button" class="symbol-button" [attr.aria-label]="'Trade ' + instrument().symbol" (click)="select()">
+    {{ instrument().symbol }}
+  </button>
+</span>
 <span role="cell" class="cell name" [title]="instrument().name">{{ instrument().name }}</span>
 <span role="cell" class="cell sector">{{ instrument().sector }}</span>
 <span role="cell" class="cell num">{{ bid() }}</span>

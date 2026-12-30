@@ -13,6 +13,10 @@ import java.util.List;
  * {@code {"type":"updates","prices":[...]}} every flush interval with only the rows that changed,
  * and {@code {"type":"heartbeat"}} every heartbeat interval so the browser can tell a quiet
  * connection from a dead one.
+ *
+ * <p>With a guest session: browser sends {@code {"type":"auth","token":"..."}}; server answers
+ * {@code {"type":"authenticated",...}} and then {@code {"type":"account","account":...,"orders":[...]}}
+ * whenever the user's balances or orders change.
  */
 public final class StreamMessages {
 
@@ -20,12 +24,18 @@ public final class StreamMessages {
     public static final String SNAPSHOT = "snapshot";
     public static final String UPDATES = "updates";
     public static final String HEARTBEAT = "heartbeat";
+    public static final String AUTH = "auth";
+    public static final String AUTHENTICATED = "authenticated";
 
     private StreamMessages() {
     }
 
-    /** A message from the browser. */
-    public record ClientMessage(String type, List<String> symbols) {
+    /** A message from the browser: {@code subscribe} with symbols, or {@code auth} with a token. */
+    public record ClientMessage(String type, List<String> symbols, String token) {
+    }
+
+    /** Confirms a valid token; account updates follow as {@code {"type":"account",...}}. */
+    public record AuthenticatedMessage(String type, String accountId) {
     }
 
     /** A batch of price rows sent to the browser. */

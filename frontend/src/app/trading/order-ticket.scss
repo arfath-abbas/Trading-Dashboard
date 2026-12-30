@@ -1,0 +1,90 @@
+.ticket {
+  position: relative;
+}
+
+h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ticket-symbol {
+  font-family: var(--font-numbers);
+  color: var(--accent-text);
+}
+
+.ticket-name {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+
+  span {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+
+  input {
+    height: 2rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    font-family: var(--font-numbers);
+  }
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.8125rem;
+
+  strong {
+    font-family: var(--font-numbers);
+  }
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.form-hint,
+.form-error {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.form-hint {
+  color: var(--text-muted);
+}
+
+.form-error {
+  color: var(--down);
+}
+

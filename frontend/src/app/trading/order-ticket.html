@@ -1,0 +1,89 @@
+<section class="card ticket" aria-labelledby="ticket-title">
+  <h3 id="ticket-title">
+    New order
+    @if (symbol(); as symbol) {
+      <span class="ticket-symbol">{{ symbol }}</span>
+      <span class="ticket-name">{{ instrumentName() }}</span>
+    }
+  </h3>
+
+  <form (submit)="submit($event)" [attr.aria-busy]="trading.submitting()" novalidate>
+    <fieldset class="segmented" [disabled]="trading.submitting()">
+      <legend class="visually-hidden">Side</legend>
+      <label [class.active]="side() === 'BUY'" data-side="buy">
+        <input type="radio" name="side" value="BUY" [checked]="side() === 'BUY'" (change)="setSide('BUY')" />
+        Buy
+      </label>
+      <label [class.active]="side() === 'SELL'" data-side="sell">
+        <input type="radio" name="side" value="SELL" [checked]="side() === 'SELL'" (change)="setSide('SELL')" />
+        Sell
+      </label>
+    </fieldset>
+
+    <fieldset class="segmented" [disabled]="trading.submitting()">
+      <legend class="visually-hidden">Order type</legend>
+      <label [class.active]="type() === 'LIMIT'">
+        <input type="radio" name="type" value="LIMIT" [checked]="type() === 'LIMIT'" (change)="setType('LIMIT')" />
+        Limit
+      </label>
+      <label [class.active]="type() === 'MARKET'">
+        <input type="radio" name="type" value="MARKET" [checked]="type() === 'MARKET'" (change)="setType('MARKET')" />
+        Market
+      </label>
+    </fieldset>
+
+    <div class="fields">
+      @if (type() === 'LIMIT') {
+        <label class="field">
+          <span>Limit price ($)</span>
+          <input
+            inputmode="decimal"
+            autocomplete="off"
+            [value]="priceText()"
+            (input)="onPrice($event)"
+            [disabled]="trading.submitting()"
+          />
+        </label>
+      } @else {
+        <p class="field hint">Trades now at the best prices, at most 5% from the current price.</p>
+      }
+      <label class="field">
+        <span>Quantity</span>
+        <input
+          inputmode="numeric"
+          autocomplete="off"
+          [value]="quantityText()"
+          (input)="onQuantity($event)"
+          [disabled]="trading.submitting()"
+        />
+      </label>
+    </div>
+
+    <p class="summary">
+      <span>Estimated value <strong>{{ estimate() }}</strong></span>
+      <span class="muted">{{ availability() }}</span>
+    </p>
+
+    @if (trading.ticketError(); as error) {
+      <p class="form-error" role="alert">{{ error }}</p>
+    } @else if (problem(); as problem) {
+      <p class="form-hint" aria-live="polite">{{ problem }}</p>
+    }
+
+    <button
+      type="submit"
+      class="primary submit"
+      [attr.data-side]="side() === 'BUY' ? 'buy' : 'sell'"
+      [disabled]="problem() !== null || trading.submitting()"
+    >
+      {{ submitLabel() }}
+    </button>
+  </form>
+
+  @if (trading.submitting()) {
+    <div class="busy" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      Sending order…
+    </div>
+  }
+</section>

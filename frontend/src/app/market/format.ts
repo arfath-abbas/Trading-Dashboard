@@ -10,6 +10,20 @@ export function formatPrice(cents: number): string {
   return cents > 0 ? priceFormat.format(cents / 100) : '\u2013';
 }
 
+/** 123456 → "$1,234.56". */
+export function formatMoney(cents: number): string {
+  return '$' + priceFormat.format(cents / 100);
+}
+
+/** Profit/loss with arrow and sign: "▲ +$12.30", "▼ −$4.00", "$0.00". */
+export function formatProfit(cents: number): string {
+  const text = '$' + priceFormat.format(Math.abs(cents) / 100);
+  if (cents === 0) {
+    return text;
+  }
+  return cents > 0 ? `\u25B2 +${text}` : `\u25BC \u2212${text}`;
+}
+
 /** 1200 → "1,200". */
 export function formatCount(value: number): string {
   return countFormat.format(value);

@@ -28,10 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -50,12 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
  * subscribed WebSocket clients and Redis, trades land in Postgres with correct candles, and bad
  * input is refused.
  */
-@SpringBootTest(
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "gateway.heartbeat-interval=300ms")
-@AutoConfigureMockMvc
-@Import(TestContainersConfig.class)
-class GatewayServiceApplicationTest {
+class GatewayServiceApplicationTest extends IntegrationTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SYMBOL = Instruments.all().getFirst().symbol();
@@ -206,6 +198,13 @@ class GatewayServiceApplicationTest {
         response.extractingPath("$.bestBidCents[" + index + "]").isEqualTo(4_320);
         response.extractingPath("$.bestAskCents[" + index + "]").isEqualTo(4_322);
         response.extractingPath("$.volume[" + index + "]").isEqualTo(900);
+    }
+
+    @Test
+    void apiDocsDescribeTheTradingEndpoints() {
+        var docs = assertThat(mvc.get().uri("/v3/api-docs")).hasStatusOk().bodyJson();
+        docs.extractingPath("$.paths['/api/orders'].post.summary").isEqualTo("Place an order");
+        docs.extractingPath("$.components.securitySchemes.guest.scheme").isEqualTo("bearer");
     }
 
     @Test

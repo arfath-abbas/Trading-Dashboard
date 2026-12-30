@@ -32,6 +32,7 @@ public class MatchingEngine {
     private final long runId;
     private final long orderIdStep;
     private long nextOrderId;
+    private TradeObserver observer = TradeObserver.NONE;
 
     public MatchingEngine(List<Instrument> instruments, TradePublisher publisher, Clock clock) {
         this(instruments, publisher, clock, 1, 1, clock.millis());
@@ -50,10 +51,19 @@ public class MatchingEngine {
         }
     }
 
+    /** Also tells {@code observer} about every trade, with both order ids (used for users' fills). */
+    void observeTrades(TradeObserver observer) {
+        this.observer = observer;
+    }
+
     /** Adds a limit order; whatever doesn't trade waits in the book. */
     public OrderResult submitLimit(String symbol, Side side, long priceCents, long quantity) {
+        return submitLimit(newOrderId(), symbol, side, priceCents, quantity);
+    }
+
+    /** Adds a limit order with an id from {@link #newOrderId()}. */
+    public OrderResult submitLimit(long orderId, String symbol, Side side, long priceCents, long quantity) {
         OrderBook book = book(symbol);
-        long orderId = nextId();
         long resting = book.submitLimit(orderId, side, priceCents, quantity);
         return new OrderResult(orderId, afterChange(book), resting);
     }
@@ -61,7 +71,7 @@ public class MatchingEngine {
     /** Trades at whatever prices are waiting; whatever can't be filled is cancelled. */
     public OrderResult submitMarket(String symbol, Side side, long quantity) {
         OrderBook book = book(symbol);
-        long orderId = nextId();
+        long orderId = newOrderId();
         long unfilled = book.submitMarket(orderId, side, quantity);
         return new OrderResult(orderId, afterChange(book), unfilled);
     }
@@ -74,6 +84,17 @@ public class MatchingEngine {
             prices.onBestPrices(symbol, book.bestBidCents(), book.bestAskCents());
         }
         return cancelled;
+    }
+
+    /** A fresh order id, for callers that must know the id before the order trades. */
+    public long newOrderId() {
+        long id = nextOrderId;
+        nextOrderId += orderIdStep;
+        return id;
+    }
+
+    public boolean trades(String symbol) {
+        return books.containsKey(symbol);
     }
 
     /** Latest prices that changed since the last call (or all, if {@code all}); see {@link PriceTracker}. */
@@ -96,10 +117,8 @@ public class MatchingEngine {
         return runId;
     }
 
-    private long nextId() {
-        long id = nextOrderId;
-        nextOrderId += orderIdStep;
-        return id;
+    Instant now() {
+        return clock.instant();
     }
 
     private OrderBook book(String symbol) {
@@ -122,6 +141,7 @@ public class MatchingEngine {
         for (Trade trade : pendingTrades) {
             events.add(new TradeEvent(symbol, runId, trade.tradeId(), trade.priceCents(), trade.quantity(), now));
             prices.onTrade(symbol, trade.priceCents(), trade.quantity());
+            observer.onTrade(symbol, trade, now);
         }
         pendingTrades.clear();
         events.forEach(publisher::publish);

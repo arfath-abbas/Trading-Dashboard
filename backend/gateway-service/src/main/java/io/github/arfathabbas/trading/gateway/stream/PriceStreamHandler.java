@@ -3,7 +3,8 @@ package io.github.arfathabbas.trading.gateway.stream;
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
-
+import io.github.arfathabbas.trading.gateway.security.GuestTokens;
+import io.github.arfathabbas.trading.gateway.stream.StreamMessages.AuthenticatedMessage;
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.ClientMessage;
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.HeartbeatMessage;
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.PricesMessage;
@@ -12,8 +13,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
@@ -25,12 +29,15 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The price WebSocket. Keeps each browser's subscribed symbols and pushes matching rows to it.
- * See {@link StreamMessages} for the message format.
+ * The WebSocket ({@code /ws/prices}). Market data is public: any browser can subscribe to symbols
+ * and gets matching price rows. A browser with a guest session also sends its token
+ * ({@code {"type":"auth","token":"..."}}, #17); the token is checked and from then on that
+ * connection also receives the user's own balance and order updates. The token goes in a message,
+ * not the URL, so it doesn't end up in server or proxy logs. See {@link StreamMessages}.
  *
  * <p>Each session is wrapped so sends from different threads are safe, and a browser that cannot
  * keep up (5 s send time or 512 KB buffered) is disconnected instead of slowing everyone else.
- * Invalid messages close the connection.
+ * Invalid messages and invalid tokens close the connection.
  */
 public class PriceStreamHandler extends TextWebSocketHandler {
 
@@ -41,14 +48,23 @@ public class PriceStreamHandler extends TextWebSocketHandler {
     private final Map<String, Client> clients = new ConcurrentHashMap<>();
     private final PriceBoard board;
     private final JsonMapper json;
+    private final GuestTokens tokens;
     private final Set<String> knownSymbols;
     private final int maxSubscribedSymbols;
+    private volatile Consumer<UUID> onAuthenticated = account -> { };
 
-    public PriceStreamHandler(PriceBoard board, JsonMapper json, List<Instrument> instruments, int maxSubscribedSymbols) {
+    public PriceStreamHandler(PriceBoard board, JsonMapper json, GuestTokens tokens, List<Instrument> instruments,
+            int maxSubscribedSymbols) {
         this.board = board;
         this.json = json;
+        this.tokens = tokens;
         this.knownSymbols = Set.copyOf(instruments.stream().map(Instrument::symbol).toList());
         this.maxSubscribedSymbols = maxSubscribedSymbols;
+    }
+
+    /** Called with the account each time a browser authenticates, e.g. to send it the current balances. */
+    public void onAuthenticated(Consumer<UUID> listener) {
+        this.onAuthenticated = listener;
     }
 
     @Override
@@ -71,23 +87,39 @@ public class PriceStreamHandler extends TextWebSocketHandler {
             close(client, CloseStatus.BAD_DATA.withReason("Message is not valid JSON"));
             return;
         }
-        if (!StreamMessages.SUBSCRIBE.equals(request.type()) || request.symbols() == null) {
-            close(client, CloseStatus.BAD_DATA.withReason("Expected {\"type\":\"subscribe\",\"symbols\":[...]}"));
-            return;
+        if (StreamMessages.AUTH.equals(request.type())) {
+            authenticate(client, request.token());
+        } else if (StreamMessages.SUBSCRIBE.equals(request.type()) && request.symbols() != null) {
+            subscribe(client, request.symbols());
+        } else {
+            close(client, CloseStatus.BAD_DATA.withReason("Expected a subscribe or auth message"));
         }
-        if (request.symbols().size() > maxSubscribedSymbols) {
+    }
+
+    private void subscribe(Client client, List<String> requested) throws IOException {
+        if (requested.size() > maxSubscribedSymbols) {
             close(client, CloseStatus.POLICY_VIOLATION.withReason("At most " + maxSubscribedSymbols + " symbols"));
             return;
         }
-
         Set<String> symbols = new LinkedHashSet<>();
-        for (String symbol : request.symbols()) {
+        for (String symbol : requested) {
             if (Instrument.isValidSymbol(symbol) && knownSymbols.contains(symbol)) {
                 symbols.add(symbol);
             }
         }
         client.symbols = Set.copyOf(symbols);
         send(client, PricesMessage.snapshot(board.snapshot(symbols)));
+    }
+
+    private void authenticate(Client client, String token) throws IOException {
+        Optional<UUID> account = tokens.accountOf(token);
+        if (account.isEmpty()) {
+            close(client, CloseStatus.POLICY_VIOLATION.withReason("Invalid or expired session"));
+            return;
+        }
+        client.account = account.get();
+        send(client, new AuthenticatedMessage(StreamMessages.AUTHENTICATED, account.get().toString()));
+        onAuthenticated.accept(account.get());
     }
 
     /** Sends each subscribed browser the changed rows it is watching, in one message. */
@@ -105,6 +137,24 @@ public class PriceStreamHandler extends TextWebSocketHandler {
             }
             if (!rows.isEmpty()) {
                 send(client, PricesMessage.updates(rows));
+            }
+        }
+    }
+
+    /** Whether any open connection belongs to this account. */
+    public boolean hasAccount(UUID account) {
+        return clients.values().stream().anyMatch(c -> account.equals(c.account));
+    }
+
+    /** Sends a message to every connection of one account. */
+    public void sendToAccount(UUID account, Object message) {
+        TextMessage text = null;
+        for (Client client : clients.values()) {
+            if (account.equals(client.account)) {
+                if (text == null) {
+                    text = new TextMessage(json.writeValueAsString(message));
+                }
+                sendRaw(client, text);
             }
         }
     }
@@ -135,7 +185,7 @@ public class PriceStreamHandler extends TextWebSocketHandler {
         return clients.size();
     }
 
-    private void send(Client client, PricesMessage message) {
+    private void send(Client client, Object message) {
         sendRaw(client, new TextMessage(json.writeValueAsString(message)));
     }
 
@@ -161,6 +211,8 @@ public class PriceStreamHandler extends TextWebSocketHandler {
         private final WebSocketSession session;
         /** Replaced as a whole on each subscribe; read by the broadcast thread. */
         private volatile Set<String> symbols = Set.of();
+        /** Set once the browser sends a valid token. */
+        private volatile UUID account;
 
         private Client(WebSocketSession session) {
             this.session = session;

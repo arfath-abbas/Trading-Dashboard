@@ -8,6 +8,7 @@ import io.github.arfathabbas.trading.gateway.prices.PriceBatchListener;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
 import io.github.arfathabbas.trading.gateway.prices.PriceBroadcaster;
 import io.github.arfathabbas.trading.gateway.prices.RedisPriceStore;
+import io.github.arfathabbas.trading.gateway.security.GuestTokens;
 import io.github.arfathabbas.trading.gateway.stream.PriceStreamHandler;
 import java.time.Clock;
 import org.slf4j.Logger;
@@ -52,8 +53,9 @@ class GatewayConfig {
     }
 
     @Bean
-    PriceStreamHandler priceStreamHandler(PriceBoard board, JsonMapper json, GatewayProperties properties) {
-        return new PriceStreamHandler(board, json, Instruments.all(), properties.maxSubscribedSymbols());
+    PriceStreamHandler priceStreamHandler(PriceBoard board, JsonMapper json, GuestTokens tokens,
+            GatewayProperties properties) {
+        return new PriceStreamHandler(board, json, tokens, Instruments.all(), properties.maxSubscribedSymbols());
     }
 
     @Bean

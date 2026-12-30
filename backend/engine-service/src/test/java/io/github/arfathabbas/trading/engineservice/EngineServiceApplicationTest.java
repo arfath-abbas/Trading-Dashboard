@@ -5,7 +5,14 @@ import static org.awaitility.Awaitility.await;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.Instruments;
+import io.github.arfathabbas.trading.contracts.OrderCommand;
+import io.github.arfathabbas.trading.contracts.OrderSide;
+import io.github.arfathabbas.trading.contracts.OrderType;
 import io.github.arfathabbas.trading.contracts.Topics;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +71,39 @@ class EngineServiceApplicationTest {
         assertThat(json.get("full").asBoolean()).as("each shard starts with a full refresh").isTrue();
         assertThat(json.get("prices")).hasSize(1_000);
         assertThat(json.get("prices").get(0).get("bestBidCents").asLong()).isPositive();
+    }
+
+    @Test
+    void userOrderFromKafkaIsFilledAndReportedBack() throws Exception {
+        Instrument instrument = Instruments.all().get(10);
+        OrderCommand order = OrderCommand.place("ref-1", "acc-1", instrument.symbol(), OrderSide.BUY, OrderType.MARKET,
+                instrument.startPriceCents() * 2, 5, java.time.Instant.now());
+        try (KafkaProducer<String, String> producer = new KafkaProducer<>(
+                Map.of(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()),
+                new StringSerializer(), new StringSerializer())) {
+            producer.send(new ProducerRecord<>(Topics.ORDERS, instrument.symbol(),
+                    JsonMapper.builder().build().writeValueAsString(order))).get();
+        }
+
+        List<JsonNode> events = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "order-events-test",
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
+                new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(Topics.ORDER_EVENTS));
+            await().atMost(Duration.ofSeconds(30)).until(() -> {
+                consumer.poll(Duration.ofMillis(200)).forEach(r -> events.add(JsonMapper.builder().build().readTree(r.value())));
+                return events.stream().filter(e -> "FILL".equals(e.get("kind").asString()))
+                        .mapToLong(e -> e.get("quantity").asLong()).sum() == 5;
+            });
+        }
+
+        assertThat(events).anySatisfy(e -> assertThat(e.get("kind").asString()).isEqualTo("ENGINE_STARTED"));
+        assertThat(events).anySatisfy(e -> {
+            assertThat(e.get("kind").asString()).isEqualTo("ACCEPTED");
+            assertThat(e.get("orderRef").asString()).isEqualTo("ref-1");
+        });
     }
 
     @Test

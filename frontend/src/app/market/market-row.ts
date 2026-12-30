@@ -1,6 +1,7 @@
 import { Component, computed, inject, input, linkedSignal, untracked } from '@angular/core';
 import { changeFraction, direction, formatChange, formatCount, formatPrice } from './format';
 import { Instrument } from './market.models';
+import { TradingStore } from '../trading/trading.store';
 import { MarketStore } from './market.store';
 
 /**
@@ -18,10 +19,19 @@ import { MarketStore } from './market.store';
     role: 'row',
     class: 'market-row',
     '[attr.aria-rowindex]': 'rowIndex()',
+    '[class.selected]': 'selected()',
   },
 })
 export class MarketRow {
   private readonly store = inject(MarketStore);
+  private readonly trading = inject(TradingStore);
+
+  protected readonly selected = computed(() => this.trading.selected() === this.instrument().symbol);
+
+  /** Picks this instrument for the order ticket. */
+  protected select(): void {
+    this.trading.select(this.instrument().symbol);
+  }
 
   readonly instrument = input.required<Instrument>();
   /** 1-based position for screen readers; the header row is 1. */

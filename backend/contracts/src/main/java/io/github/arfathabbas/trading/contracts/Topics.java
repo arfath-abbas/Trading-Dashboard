@@ -9,6 +9,12 @@ public final class Topics {
     /** Batches of changed prices ({@link PriceBatch}), keyed by shard. Read for live prices (#34). */
     public static final String PRICES = "prices";
 
+    /** Users' orders and cancels ({@link OrderCommand}), gateway to engine, keyed by symbol (#37). */
+    public static final String ORDERS = "orders";
+
+    /** What happened to users' orders ({@link OrderEvent}), engine to gateway, keyed by account (#37). */
+    public static final String ORDER_EVENTS = "order-events";
+
     private Topics() {
     }
 }

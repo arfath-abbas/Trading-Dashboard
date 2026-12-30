@@ -19,7 +19,8 @@ class EngineShardTest {
     private final List<PriceBatch> batches = new ArrayList<>();
     private final MatchingEngine engine = new MatchingEngine(INSTRUMENTS, trade -> { }, Clock.systemUTC());
     private final EngineShard shard =
-            new EngineShard(4, engine, null, new RateLimiter(0), batches::add, SECOND / 10, 30 * SECOND);
+            new EngineShard(4, engine, null, new UserOrders(engine, event -> { }), new RateLimiter(0), batches::add,
+                    SECOND / 10, 30 * SECOND);
 
     @Test
     void firstPublishSendsEveryInstrumentSplitIntoBatchesOfAtMostAThousand() {

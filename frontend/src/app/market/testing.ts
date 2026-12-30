@@ -1,4 +1,5 @@
 import { Observable, Subject } from 'rxjs';
+import { UserMessage } from '../trading/trading.models';
 import { Instrument, PriceRow, PricesMessage } from './market.models';
 import { StreamEvent } from './price-stream.service';
 
@@ -10,13 +11,24 @@ export class FakePriceStream {
   readonly watched: string[][] = [];
   connected = false;
 
+  readonly user = new Subject<UserMessage>();
+  token: string | null = null;
+
   connect(): Observable<PricesMessage> {
     this.connected = true;
     return this.messages.asObservable();
   }
 
+  userMessages(): Observable<UserMessage> {
+    return this.user.asObservable();
+  }
+
   watch(symbols: string[]): void {
     this.watched.push(symbols);
+  }
+
+  authenticate(token: string | null): void {
+    this.token = token;
   }
 }
 

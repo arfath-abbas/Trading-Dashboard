@@ -7,6 +7,26 @@
   flex: 1;
 }
 
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24rem;
+  gap: 1.25rem;
+  flex: 1;
+  min-height: 0;
+}
+
+// Narrow screens: the trading panel goes below the table
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(28rem, 1fr) auto;
+  }
+}
+
+.trading-column {
+  min-height: 0;
+}
+
 .market {
   display: flex;
   flex-direction: column;

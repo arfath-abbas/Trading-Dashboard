@@ -4,7 +4,9 @@ target/
 *.log
 hs_err_pid*
 
-# IDEs
+# IDEs (bin/ is the Java extension's Eclipse-style build output; frontend/.vscode is Angular's and stays)
+bin/
+/.vscode/
 .idea/
 *.iml
 .classpath
