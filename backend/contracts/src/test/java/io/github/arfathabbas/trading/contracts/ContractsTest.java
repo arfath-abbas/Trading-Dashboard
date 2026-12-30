@@ -27,8 +27,8 @@ class ContractsTest {
     @Test
     void tradeEventRejectsNonPositivePriceOrQuantity() {
         Instant now = Instant.now();
-        assertThatIllegalArgumentException().isThrownBy(() -> new TradeEvent("NOVA", 1, 0, 10, now));
-        assertThatIllegalArgumentException().isThrownBy(() -> new TradeEvent("NOVA", 1, 100, 0, now));
+        assertThatIllegalArgumentException().isThrownBy(() -> new TradeEvent("NOVA", 1, 1, 0, 10, now));
+        assertThatIllegalArgumentException().isThrownBy(() -> new TradeEvent("NOVA", 1, 1, 100, 0, now));
     }
 
 }

@@ -2,17 +2,24 @@ package io.github.arfathabbas.trading.gateway;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.Instruments;
+import io.github.arfathabbas.trading.gateway.history.TradeHistoryRepository;
+import io.github.arfathabbas.trading.gateway.history.TradeHistoryWriter;
+import io.github.arfathabbas.trading.gateway.prices.PriceBatchListener;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
 import io.github.arfathabbas.trading.gateway.prices.PriceBroadcaster;
 import io.github.arfathabbas.trading.gateway.prices.RedisPriceStore;
-import io.github.arfathabbas.trading.gateway.prices.TradeListener;
 import io.github.arfathabbas.trading.gateway.stream.PriceStreamHandler;
+import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
@@ -25,6 +32,11 @@ class GatewayConfig {
     private static final Logger log = LoggerFactory.getLogger(GatewayConfig.class);
 
     @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
     PriceBoard priceBoard() {
         return new PriceBoard();
     }
@@ -35,8 +47,8 @@ class GatewayConfig {
     }
 
     @Bean
-    TradeListener tradeListener(PriceBoard board) {
-        return new TradeListener(board);
+    PriceBatchListener priceBatchListener(PriceBoard board, JsonMapper json) {
+        return new PriceBatchListener(board, json);
     }
 
     @Bean
@@ -49,7 +61,16 @@ class GatewayConfig {
         return new PriceBroadcaster(board, store, stream);
     }
 
-    /** Shows the last known prices straight after a restart, before the next trades arrive. */
+    /**
+     * When a Kafka batch can't be processed (e.g. Postgres is down), retry it every 2 s for about
+     * 30 s, then log and skip it so the listener doesn't stay stuck.
+     */
+    @Bean
+    DefaultErrorHandler kafkaErrorHandler() {
+        return new DefaultErrorHandler(new FixedBackOff(2_000, 15));
+    }
+
+    /** Shows the last known prices straight after a restart, before the next price batches arrive. */
     @Bean
     ApplicationRunner restorePricesFromRedis(PriceBoard board, RedisPriceStore store) {
         return args -> {
@@ -59,6 +80,24 @@ class GatewayConfig {
                 log.warn("Could not load saved prices from Redis; starting empty: {}", e.getMessage());
             }
         };
+    }
+
+    /** Trade history in Postgres; on unless {@code gateway.history.enabled=false}. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "gateway.history.enabled", havingValue = "true", matchIfMissing = true)
+    static class HistoryConfig {
+
+        @Bean
+        TradeHistoryRepository tradeHistoryRepository(JdbcTemplate jdbc) {
+            return new TradeHistoryRepository(jdbc);
+        }
+
+        @Bean
+        TradeHistoryWriter tradeHistoryWriter(TradeHistoryRepository repository, JsonMapper json, Clock clock,
+                GatewayProperties properties) {
+            return new TradeHistoryWriter(repository, json, clock,
+                    properties.history().tradesRetention(), properties.history().candlesRetention());
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

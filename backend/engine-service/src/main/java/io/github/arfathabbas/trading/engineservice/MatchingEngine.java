@@ -1,6 +1,7 @@
 package io.github.arfathabbas.trading.engineservice;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
+import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.contracts.TradeEvent;
 import io.github.arfathabbas.trading.engine.OrderBook;
 import io.github.arfathabbas.trading.engine.Side;
@@ -13,8 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Holds the order books for a group of instruments, gives orders their ids and publishes every
- * trade.
+ * Holds the order books for a group of instruments, gives orders their ids, publishes every trade
+ * and keeps the latest prices for the conflated price feed.
  *
  * <p>Not thread-safe on purpose: each instance belongs to exactly one {@link EngineShard} thread
  * (single writer), so no locks are needed. Order ids start at {@code firstOrderId} and go up by
@@ -23,27 +24,29 @@ import java.util.Map;
 public class MatchingEngine {
 
     private final Map<String, OrderBook> books = new HashMap<>();
-    private final Map<String, Long> lastPriceCents = new HashMap<>();
     /** Trades made during the current call; every book reports into it. */
     private final List<Trade> pendingTrades = new ArrayList<>();
+    private final PriceTracker prices;
     private final TradePublisher publisher;
     private final Clock clock;
+    private final long runId;
     private final long orderIdStep;
     private long nextOrderId;
 
     public MatchingEngine(List<Instrument> instruments, TradePublisher publisher, Clock clock) {
-        this(instruments, publisher, clock, 1, 1);
+        this(instruments, publisher, clock, 1, 1, clock.millis());
     }
 
     public MatchingEngine(List<Instrument> instruments, TradePublisher publisher, Clock clock,
-            long firstOrderId, long orderIdStep) {
+            long firstOrderId, long orderIdStep, long runId) {
         this.publisher = publisher;
         this.clock = clock;
         this.nextOrderId = firstOrderId;
         this.orderIdStep = orderIdStep;
+        this.runId = runId;
+        this.prices = new PriceTracker(instruments);
         for (Instrument instrument : instruments) {
             books.put(instrument.symbol(), new OrderBook(instrument.symbol(), pendingTrades::add));
-            lastPriceCents.put(instrument.symbol(), instrument.startPriceCents());
         }
     }
 
@@ -52,7 +55,7 @@ public class MatchingEngine {
         OrderBook book = book(symbol);
         long orderId = nextId();
         long resting = book.submitLimit(orderId, side, priceCents, quantity);
-        return new OrderResult(orderId, publishPending(symbol), resting);
+        return new OrderResult(orderId, afterChange(book), resting);
     }
 
     /** Trades at whatever prices are waiting; whatever can't be filled is cancelled. */
@@ -60,23 +63,37 @@ public class MatchingEngine {
         OrderBook book = book(symbol);
         long orderId = nextId();
         long unfilled = book.submitMarket(orderId, side, quantity);
-        return new OrderResult(orderId, publishPending(symbol), unfilled);
+        return new OrderResult(orderId, afterChange(book), unfilled);
     }
 
     /** Cancels a waiting order. Returns false if it is unknown or already filled. */
     public boolean cancel(String symbol, long orderId) {
-        return book(symbol).cancel(orderId);
+        OrderBook book = book(symbol);
+        boolean cancelled = book.cancel(orderId);
+        if (cancelled) {
+            prices.onBestPrices(symbol, book.bestBidCents(), book.bestAskCents());
+        }
+        return cancelled;
+    }
+
+    /** Latest prices that changed since the last call (or all, if {@code all}); see {@link PriceTracker}. */
+    public List<InstrumentPrice> drainPrices(boolean all) {
+        return prices.drain(all, clock.instant());
     }
 
     /** Price of the latest trade, or the instrument's start price before its first trade. */
     public long lastPriceCents(String symbol) {
         book(symbol);
-        return lastPriceCents.get(symbol);
+        return prices.lastPriceCents(symbol);
     }
 
     /** Number of orders waiting in one instrument's book. */
     public int restingOrderCount(String symbol) {
         return book(symbol).orderCount();
+    }
+
+    public long runId() {
+        return runId;
     }
 
     private long nextId() {
@@ -93,17 +110,20 @@ public class MatchingEngine {
         return book;
     }
 
-    private List<TradeEvent> publishPending(String symbol) {
+    /** Records the book's new best prices, then publishes any trades the last order made. */
+    private List<TradeEvent> afterChange(OrderBook book) {
+        String symbol = book.symbol();
+        prices.onBestPrices(symbol, book.bestBidCents(), book.bestAskCents());
         if (pendingTrades.isEmpty()) {
             return List.of();
         }
         Instant now = clock.instant();
         List<TradeEvent> events = new ArrayList<>(pendingTrades.size());
         for (Trade trade : pendingTrades) {
-            events.add(new TradeEvent(symbol, trade.tradeId(), trade.priceCents(), trade.quantity(), now));
+            events.add(new TradeEvent(symbol, runId, trade.tradeId(), trade.priceCents(), trade.quantity(), now));
+            prices.onTrade(symbol, trade.priceCents(), trade.quantity());
         }
         pendingTrades.clear();
-        lastPriceCents.put(symbol, events.getLast().priceCents());
         events.forEach(publisher::publish);
         return events;
     }

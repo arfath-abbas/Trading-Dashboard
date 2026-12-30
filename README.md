@@ -2,7 +2,7 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 3. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). Trades flow engine → Kafka → gateway → Redis + WebSocket → live rows in Angular. The order book supports limit orders, market orders and cancels with price-time priority. Features, architecture diagram and demo will be added as they're built.
+> **Status:** milestone 4. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. Features, architecture diagram and demo will be added as they're built.
 
 ## Measured so far
 
@@ -12,6 +12,7 @@ On a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25):
 |---|---|
 | Order book throughput (one thread, JMH, mixed limit/cancel/market flow) | ~8.6 million orders/s |
 | Whole engine in stress mode (4 shards, bots flat out, every trade published to Kafka) | ~8.7 million orders/s, ~735,000 trades/s |
+| Gateway live prices while the engine makes ~650,000 trades/s | keeps up (Kafka lag ≈ 0), thanks to the conflated price feed |
 
 Run them yourself (from `backend/`):
 

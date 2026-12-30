@@ -1,9 +1,11 @@
 package io.github.arfathabbas.trading.gateway.stream;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
+import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
-import io.github.arfathabbas.trading.gateway.prices.PriceRow;
+
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.ClientMessage;
+import io.github.arfathabbas.trading.gateway.stream.StreamMessages.HeartbeatMessage;
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.PricesMessage;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -89,14 +91,14 @@ public class PriceStreamHandler extends TextWebSocketHandler {
     }
 
     /** Sends each subscribed browser the changed rows it is watching, in one message. */
-    public void broadcast(List<PriceRow> changes) {
+    public void broadcast(List<InstrumentPrice> changes) {
         for (Client client : clients.values()) {
             Set<String> watching = client.symbols;
             if (watching.isEmpty()) {
                 continue;
             }
-            List<PriceRow> rows = new ArrayList<>();
-            for (PriceRow row : changes) {
+            List<InstrumentPrice> rows = new ArrayList<>();
+            for (InstrumentPrice row : changes) {
                 if (watching.contains(row.symbol())) {
                     rows.add(row);
                 }
@@ -104,6 +106,17 @@ public class PriceStreamHandler extends TextWebSocketHandler {
             if (!rows.isEmpty()) {
                 send(client, PricesMessage.updates(rows));
             }
+        }
+    }
+
+    /** Sends a heartbeat to every connected browser, subscribed or not. */
+    public void heartbeat() {
+        if (clients.isEmpty()) {
+            return;
+        }
+        TextMessage message = new TextMessage(json.writeValueAsString(HeartbeatMessage.INSTANCE));
+        for (Client client : clients.values()) {
+            sendRaw(client, message);
         }
     }
 
@@ -123,11 +136,15 @@ public class PriceStreamHandler extends TextWebSocketHandler {
     }
 
     private void send(Client client, PricesMessage message) {
+        sendRaw(client, new TextMessage(json.writeValueAsString(message)));
+    }
+
+    private void sendRaw(Client client, TextMessage message) {
         if (!client.session.isOpen()) {
             return;
         }
         try {
-            client.session.sendMessage(new TextMessage(json.writeValueAsString(message)));
+            client.session.sendMessage(message);
         } catch (IOException | RuntimeException e) {
             // Includes SessionLimitExceededException for slow browsers; the decorator closes the session
             log.debug("Dropping WebSocket {}: {}", client.session.getId(), e.getMessage());

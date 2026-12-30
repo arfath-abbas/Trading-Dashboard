@@ -1,6 +1,6 @@
 package io.github.arfathabbas.trading.gateway.stream;
 
-import io.github.arfathabbas.trading.gateway.prices.PriceRow;
+import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import java.util.List;
 
 /**
@@ -10,13 +10,16 @@ import java.util.List;
  * replaces the previous list, so the browser sends its whole visible set every time it scrolls.
  *
  * <p>Server to browser: {@code {"type":"snapshot","prices":[...]}} right after a subscribe, then
- * {@code {"type":"updates","prices":[...]}} every flush interval with only the rows that changed.
+ * {@code {"type":"updates","prices":[...]}} every flush interval with only the rows that changed,
+ * and {@code {"type":"heartbeat"}} every heartbeat interval so the browser can tell a quiet
+ * connection from a dead one.
  */
 public final class StreamMessages {
 
     public static final String SUBSCRIBE = "subscribe";
     public static final String SNAPSHOT = "snapshot";
     public static final String UPDATES = "updates";
+    public static final String HEARTBEAT = "heartbeat";
 
     private StreamMessages() {
     }
@@ -26,14 +29,20 @@ public final class StreamMessages {
     }
 
     /** A batch of price rows sent to the browser. */
-    public record PricesMessage(String type, List<PriceRow> prices) {
+    public record PricesMessage(String type, List<InstrumentPrice> prices) {
 
-        static PricesMessage snapshot(List<PriceRow> prices) {
+        static PricesMessage snapshot(List<InstrumentPrice> prices) {
             return new PricesMessage(SNAPSHOT, prices);
         }
 
-        static PricesMessage updates(List<PriceRow> prices) {
+        static PricesMessage updates(List<InstrumentPrice> prices) {
             return new PricesMessage(UPDATES, prices);
         }
+    }
+
+    /** Sent regularly to every browser. */
+    public record HeartbeatMessage(String type) {
+
+        static final HeartbeatMessage INSTANCE = new HeartbeatMessage(HEARTBEAT);
     }
 }

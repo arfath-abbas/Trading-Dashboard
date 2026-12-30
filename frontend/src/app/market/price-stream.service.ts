@@ -1,12 +1,15 @@
 import { Injectable } from '@angular/core';
-import { Observable, Subject, defer, repeat, retry, timer } from 'rxjs';
+import { Observable, Subject, defer, filter, repeat, retry, timeout, timer } from 'rxjs';
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
-import { PricesMessage, SubscribeMessage } from './market.models';
+import { PricesMessage, ServerMessage, SubscribeMessage } from './market.models';
 
 /** Waits 1 s, 2 s, 4 s ... up to 30 s between reconnect attempts. */
 export function reconnectDelayMs(attempt: number): number {
   return Math.min(1000 * 2 ** (attempt - 1), 30_000);
 }
+
+/** The server sends a heartbeat every 15 s; three missed in a row means the connection is dead. */
+export const SILENCE_LIMIT_MS = 45_000;
 
 /** Connection events, so the screen can say whether prices are live. */
 export type StreamEvent = { kind: 'open' } | { kind: 'closed' };
@@ -14,7 +17,8 @@ export type StreamEvent = { kind: 'open' } | { kind: 'closed' };
 /**
  * The live price WebSocket (/ws/prices on the same host; the dev server proxies it to the gateway).
  *
- * Reconnects by itself with growing delays, and re-sends the subscription each time it reconnects.
+ * Reconnects by itself with growing delays, re-sends the subscription each time it reconnects, and
+ * treats {@link SILENCE_LIMIT_MS} without any message (not even a heartbeat) as a dropped connection.
  */
 @Injectable({ providedIn: 'root' })
 export class PriceStreamService {
@@ -26,7 +30,7 @@ export class PriceStreamService {
   /** Opens the WebSocket, subscribes to the symbols and emits price messages until unsubscribed. */
   prices(symbols: string[]): Observable<PricesMessage> {
     return defer(() => {
-      const socket: WebSocketSubject<SubscribeMessage | PricesMessage> = webSocket({
+      const socket: WebSocketSubject<SubscribeMessage | ServerMessage> = webSocket({
         url: this.url(),
         openObserver: {
           next: () => {
@@ -36,12 +40,16 @@ export class PriceStreamService {
         },
         closeObserver: { next: () => this.events.next({ kind: 'closed' }) },
       });
-      return socket as Observable<PricesMessage>;
+      return (socket as Observable<ServerMessage>).pipe(
+        // No message at all for too long: give up on this connection (retry opens a new one)
+        timeout({ each: SILENCE_LIMIT_MS }),
+      );
     }).pipe(
-      // Connection failed or dropped: try again with growing delays
+      // Connection failed, dropped or went silent: try again with growing delays
       retry({ delay: (_error, attempt) => timer(reconnectDelayMs(attempt)), resetOnSuccess: true }),
       // Server closed the connection cleanly (e.g. a restart): reconnect too
       repeat({ delay: () => timer(reconnectDelayMs(1)) }),
+      filter((message): message is PricesMessage => message.type !== 'heartbeat'),
     );
   }
 

@@ -16,6 +16,8 @@ spring:
         spring.json.add.type.headers: false
         # Wait up to 5 ms to send trades in batches
         linger.ms: 5
+        # If Kafka is unreachable, fail a send after 5 s instead of stalling an engine shard for 60 s
+        max.block.ms: 5000
 
 server:
   port: 8081
@@ -31,6 +33,11 @@ engine:
     seed: 42
     busy-instruments: 300
     busy-weight: 50
+  prices:
+    # Each shard publishes the prices that changed this often (#34) ...
+    flush-interval: 100ms
+    # ... and all of its prices this often, so a new reader fills in quiet instruments
+    full-refresh-interval: 30s
 
 management:
   endpoints:

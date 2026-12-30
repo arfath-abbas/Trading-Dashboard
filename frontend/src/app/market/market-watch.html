@@ -24,10 +24,12 @@
         <th scope="col">Symbol</th>
         <th scope="col">Name</th>
         <th scope="col">Sector</th>
+        <th scope="col" class="num">Bid</th>
+        <th scope="col" class="num">Ask</th>
         <th scope="col" class="num">Last</th>
         <th scope="col" class="num">Last qty</th>
         <th scope="col" class="num">Volume</th>
-        <th scope="col" class="num">Updated</th>
+        <th scope="col" class="num">As of</th>
       </tr>
     </thead>
     <tbody>
@@ -37,17 +39,19 @@
           <td>{{ row.name }}</td>
           <td>{{ row.sector }}</td>
           @if (row.price; as price) {
+            <td class="num">{{ price.bestBidCents ? (price.bestBidCents / 100 | number: '1.2-2') : '–' }}</td>
+            <td class="num">{{ price.bestAskCents ? (price.bestAskCents / 100 | number: '1.2-2') : '–' }}</td>
             <td class="num">{{ price.lastPriceCents / 100 | number: '1.2-2' }}</td>
             <td class="num">{{ price.lastQuantity | number }}</td>
             <td class="num">{{ price.volume | number }}</td>
-            <td class="num"><time [attr.datetime]="price.updatedAt">{{ price.updatedAt | date: 'HH:mm:ss' }}</time></td>
+            <td class="num"><time [attr.datetime]="price.asOf">{{ price.asOf | date: 'HH:mm:ss' }}</time></td>
           } @else {
-            <td class="num" colspan="4">No trades yet</td>
+            <td class="num" colspan="6">Waiting for prices…</td>
           }
         </tr>
       } @empty {
         <tr>
-          <td colspan="7">Loading instruments…</td>
+          <td colspan="9">Loading instruments…</td>
         </tr>
       }
     </tbody>

@@ -5,19 +5,20 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+  datasource:
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/trading}
+    username: ${POSTGRES_USER:trading}
+    password: ${POSTGRES_PASSWORD:trading}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
-      # Only live trades matter for the screen; don't replay history for a new consumer group
-      auto-offset-reset: latest
+      # Values are read as text and parsed by the listeners, which skip anything unreadable
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      # A message that isn't valid JSON is logged and skipped instead of blocking the topic
-      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-      properties:
-        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
-        spring.json.value.default.type: io.github.arfathabbas.trading.contracts.TradeEvent
-        spring.json.use.type.headers: false
-        spring.json.trusted.packages: io.github.arfathabbas.trading.contracts
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Up to this many messages per listener call (#34: batches, not one by one)
+      max-poll-records: 2000
+    listener:
+      type: batch
 
 server:
   port: 8080
@@ -30,9 +31,19 @@ server:
 gateway:
   allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:http://localhost:4200}
   flush-interval: 100ms
+  heartbeat-interval: 15s
   max-subscribed-symbols: 200
   kafka:
-    group-id: gateway
+    prices-group-id: gateway-prices
+    history-group-id: gateway-history
+  history:
+    enabled: ${GATEWAY_HISTORY_ENABLED:true}
+    # Parallel writers; the trades topic has 3 partitions, so more than 3 would sit idle
+    writers: 3
+    # Limited window for the shared free server (#19)
+    trades-retention: 1h
+    candles-retention: 24h
+    cleanup-interval: 60s
 
 management:
   endpoints:

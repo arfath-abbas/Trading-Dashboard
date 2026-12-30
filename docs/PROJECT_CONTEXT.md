@@ -10,8 +10,9 @@ Update this file after every decision.
 - **Milestone 1 (walking skeleton): built and verified locally** on 30 Dec 2026: 31 backend tests (incl. Testcontainers Kafka/Redis) and 10 Angular tests pass; live run showed bot trades reaching the browser through the dev-server proxy every ~200 ms and the latest price saved in Redis.
 - **Milestone 2 (matching engine core): built and verified locally** on 30 Dec 2026: 51 backend tests pass; JMH benchmark measured (see "Measured numbers").
 - **Milestone 3 (10,000 instruments, market bots, sharded engine): built and verified locally** on 31 Dec 2026: 66 backend tests and 11 Angular tests pass; demo and stress runs measured (see "Measured numbers").
-- Milestones 1–3 are not yet committed by the owner (check `git log` before assuming).
-- Next: milestone 4 (gateway: de-duplication, heartbeat, Postgres trades and candles; gateway can't keep up in stress mode, see milestone 3 notes).
+- **Milestone 4 (conflated price feed, trade history in Postgres, heartbeat): built and verified locally** on 31 Dec 2026: 75 backend tests and 11 Angular tests pass; demo and stress runs measured.
+- Milestones 1–4 are not yet committed by the owner (check `git log` before assuming).
+- Next: milestone 5 (Angular market watch: CDK virtual scroll over all 10,000 rows, sorting, filtering, flash on change, dark/light theme).
 
 ## About the owner
 
@@ -76,6 +77,8 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 31 | Day-to-day testing: **local, with one-command scripts** `scripts/dev-up.ps1` (starts the Podman machine and Kafka/Redis/Postgres; does nothing if already running) and `scripts/dev-down.ps1`. Run once per laptop session. Once the shared server exists, also deploy there after each milestone as a final check. Rejected: server-only testing (server not set up yet; minutes per try; unfinished code public) | Keeps the fast laptop loop without repeated manual Podman steps (owner's concern) |
 | 32 | Order rules (Kiro's pick in milestone 2; standard exchange behaviour): the engine gives every order its id; **market orders never wait** (unfilled part is cancelled and reported); cancel is by order id and returns false for unknown/filled orders; an id already waiting can't be reused. Engine benchmark mix: 45% limit, 45% cancel, 10% market, book held at ~1,000 orders | Matches how real exchanges behave and keeps the book bounded |
 | 33 | Engine threading (owner's choice): **sharded single-writer threads**. Instruments are split across `engine.shards` threads (`i % shards`); each thread alone owns its order books and the bots for them, so no locks. Order ids per shard: `shard+1`, step `shards`. User orders (milestone 6) will reach a shard through a queue | Uses all CPU cores; no lock contention; well-known exchange design to discuss in interviews |
+| 34 | Keeping up with volume (owner's choice C): the engine publishes **conflated price batches** (topic `prices`: per shard every 100 ms, only instruments whose last price or best bid/ask changed, at most 1,000 rows per message, plus all instruments every 30 s) and the gateway's live prices read only that. Every trade still goes to topic `trades`, read **in batches** by the history writer for Postgres | Gateway live-price load no longer grows with trading volume; batching is needed anyway to store every trade |
+| 35 | Milestone 4 details (Kiro's picks; owner may override): trades carry a **run id** (engine start time) so ids never clash across restarts; Postgres keeps **trades 1 h** and **1-minute candles 24 h** (limited window for the free server, #19); one SQL statement per batch inserts trades with `ON CONFLICT DO NOTHING` and adds only new ones to candles (duplicates never double-count); 3 parallel history writers (one per partition); **heartbeat** to browsers every 15 s, browser reconnects after 45 s of silence; gateway runs in UTC | Correct under Kafka redelivery and restarts; bounded disk use |
 
 ## Built so far (milestone 0)
 
@@ -113,6 +116,14 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - `frontend` (interim until milestone 5): shows and subscribes to the first 100 instruments only (`INTERIM_VISIBLE_ROWS`) and says "Showing the first 100 of 10,000".
 - Known gaps, planned: in stress mode the gateway consumes ~155k trades/s while the engine produces ~735k/s, so the gateway falls behind (milestone 4: batch consumption and/or publishing conflated prices). Engine JVM used ~1.9 GB in stress with no `-Xmx`; set heap limits before deploying to the shared server (milestone 9). Quiet instruments trade about once a minute at the demo rate.
 
+## Built so far (milestone 4, price feed and trade history)
+
+- `contracts`: `TradeEvent` gained `runId`; new `InstrumentPrice` (symbol, last price, last qty, volume, trade count, best bid, best ask, asOf; counts are per engine run; 0 = no offers) and `PriceBatch` (shard, sequence, full, prices ≤ 1,000); `Topics.PRICES`.
+- `engine-service`: `PriceTracker` per shard (latest state + changed list; conflation); `MatchingEngine` records best bid/ask after every order/cancel and trades into it; `EngineShard` publishes changed prices every `engine.prices.flush-interval` (100 ms) and all every `full-refresh-interval` (30 s), split into ≤ 1,000-row batches, via `KafkaPricePublisher` (key `shard-N`). Topic `prices`: 3 partitions, 10 min / 64 MB retention. Producer `max.block.ms` 5 s so an unreachable Kafka can't stall a shard for 60 s.
+- `gateway-service`: `PriceBatchListener` (group `gateway-prices`, `latest`) → `PriceBoard` (now just latest row per symbol; volume comes from the engine, so the double-count gap is gone). `TradeHistoryWriter` (group `gateway-history`, `earliest`, 3 concurrent batch consumers, `gateway.history.enabled`) → `TradeHistoryRepository`: one CTE statement per batch (`unnest` arrays → insert trades `ON CONFLICT DO NOTHING RETURNING` → aggregate per symbol-minute → upsert `candles_1m`). Flyway `V1__trade_history.sql` (tables `trades` PK (symbol, run_id, trade_id), `candles_1m` PK (symbol, minute), time indexes for cleanup). Cleanup every 60 s deletes trades older than 1 h and candles older than 24 h. Kafka values read as strings and parsed in the listeners (bad messages skipped); failed batches retried every 2 s for ~30 s, then skipped (`DefaultErrorHandler`). WebSocket heartbeat every 15 s. Unreadable rows saved in Redis by an older version are skipped. JVM default time zone forced to UTC (PostgreSQL 18 rejected the laptop's legacy "Asia/Calcutta" zone name).
+- `frontend`: `PriceRow` matches `InstrumentPrice`; table shows Bid / Ask / Last / Last qty / Volume / As of; heartbeats filtered out; no message for 45 s = reconnect.
+- Known gaps: in stress mode the history writer stores ~51k trades/s against ~650k/s produced, so it falls behind and Kafka's 1 h / 256 MB retention will drop unstored trades. Stress mode is for engine benchmarks; run it with `GATEWAY_HISTORY_ENABLED=false` or accept gaps. Running gateway + Postgres + stress engine on one laptop also cut the engine to ~2.9 M orders/s (CPU contention). A stress run left ~8.7 M trades (1.3 GB) in the local database; the 1 h cleanup removes them next time the gateway runs.
+
 ## Measured numbers
 
 | What | Result | How / where |
@@ -121,7 +132,10 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | Memory allocated per order | ~106 bytes | Same run, `-prof gc` |
 | Engine service, demo mode | 5,000 orders/s held exactly; ~430 trades/s | 2 shards, default settings, real Kafka, 31 Dec 2026. A browser watching the first 100 instruments got 35 row updates in 20 s (15 of the 100 changed) |
 | Engine service, stress mode | **~8.7 million orders/s, ~735,000 trades/s**, every trade published to Kafka | 4 shards, `stress` profile, real Kafka, same laptop, steady after ~30 s; ~4.6 CPU cores busy. Orders here are bot messages (a requote is 6 cancels + 6 limits), so not the same mix as the JMH figure |
-| Gateway in stress mode | ~155,000 trades/s consumed (falls behind) | Kafka consumer-group lag grew to ~31 M in 60 s. To fix in milestone 4 |
+| Gateway in stress mode (milestone 3, read every trade) | ~155,000 trades/s consumed (fell behind) | Kafka consumer-group lag grew to ~31 M in 60 s. Fixed in milestone 4 |
+| Gateway live prices in stress mode (milestone 4) | **keeps up: ~115 batch messages/s, lag ≈ 0** while the engine made ~650,000 trades/s | Browser watching 100 rows got 19,016 row updates in 20 s (~950/s) |
+| Gateway live prices in demo mode (milestone 4) | 187 row updates in 20 s for 100 watched rows, all 100 changed; heartbeats arrive | Bid/ask changes now count as updates too |
+| History writer (Postgres), stress mode | ~51,000 trades/s stored with 3 writers (~31,000/s with 1) | Same laptop, Postgres 18 in Podman, also running engine + gateway; falls behind in stress (see milestone 4 known gaps). Demo mode (~430 trades/s) keeps up with lag ≈ 0 |
 
 Laptop numbers vary by power mode (a 1-fork run gave 9.1 M ± 3.3 M). Re-measure on the server before quoting; the engine service's lock and Kafka publishing are not included.
 
@@ -178,7 +192,7 @@ The original list (big table, live updates, state, order types, bots, login, Pos
 Left for later design steps:
 
 - How user orders reach the engine (service split itself is decided, #27). Needed by milestone 6.
-- How the gateway keeps up in stress mode: batch Kafka consumption, and/or the engine publishing conflated price updates instead of every trade (Postgres still needs every trade for history and candles). Milestone 4.
+- If the history writer must keep up with stress mode: COPY instead of INSERT, more `trades` partitions, time-partitioned tables. Only if needed; the demo rate is fine.
 - Possible engine speed-ups, only if measurements call for them: primitive-key maps instead of `HashMap<Long, …>`/`TreeMap<Long, …>` (boxing), reusing order objects.
 - Where the risk check and cash/positions live.
 - Exact numbers: demo bot rate, history window, guest expiry, starting cash.

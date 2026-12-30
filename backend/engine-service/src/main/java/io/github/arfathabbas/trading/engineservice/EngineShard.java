@@ -1,5 +1,8 @@
 package io.github.arfathabbas.trading.engineservice;
 
+import io.github.arfathabbas.trading.contracts.InstrumentPrice;
+import io.github.arfathabbas.trading.contracts.PriceBatch;
+import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +13,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The loop asks the {@link RateLimiter} how many orders it may send, lets the bots send them,
  * and rests briefly when it is ahead of the target rate. In stress mode (no limit) it never rests.
- * Milestone 6 adds a queue here for orders placed by users.
+ * Every flush interval it publishes the prices that changed (#34), and every full-refresh interval
+ * all of its prices. Milestone 6 adds a queue here for orders placed by users.
  */
 final class EngineShard implements Runnable {
 
@@ -22,17 +26,27 @@ final class EngineShard implements Runnable {
     private final MatchingEngine engine;
     private final MarketBots bots;
     private final RateLimiter limiter;
+    private final PricePublisher pricePublisher;
+    private final long flushIntervalNanos;
+    private final long fullRefreshIntervalNanos;
     private volatile boolean running = true;
     // Written only by this shard's thread; volatile so stats readers see fresh values
     private volatile long ordersSent;
     private volatile long tradesMade;
+    private long nextFlushNanos;
+    private long nextFullRefreshNanos;
+    private long priceSequence;
 
     /** @param bots may be null when bots are disabled */
-    EngineShard(int index, MatchingEngine engine, MarketBots bots, RateLimiter limiter) {
+    EngineShard(int index, MatchingEngine engine, MarketBots bots, RateLimiter limiter,
+            PricePublisher pricePublisher, long flushIntervalNanos, long fullRefreshIntervalNanos) {
         this.index = index;
         this.engine = engine;
         this.bots = bots;
         this.limiter = limiter;
+        this.pricePublisher = pricePublisher;
+        this.flushIntervalNanos = flushIntervalNanos;
+        this.fullRefreshIntervalNanos = fullRefreshIntervalNanos;
     }
 
     @Override
@@ -40,12 +54,19 @@ final class EngineShard implements Runnable {
         if (bots != null) {
             ordersSent += bots.quoteAll();
         }
+        long now = System.nanoTime();
+        nextFlushNanos = now;
+        nextFullRefreshNanos = now;
         while (running) {
+            now = System.nanoTime();
+            if (now - nextFlushNanos >= 0) {
+                publishPrices(now);
+            }
             if (bots == null) {
                 LockSupport.parkNanos(10 * IDLE_PARK_NANOS);
                 continue;
             }
-            long permitted = limiter.permitted(System.nanoTime());
+            long permitted = limiter.permitted(now);
             if (permitted <= 0) {
                 LockSupport.parkNanos(IDLE_PARK_NANOS);
                 continue;
@@ -59,6 +80,24 @@ final class EngineShard implements Runnable {
             ordersSent += done;
         }
         log.info("Engine shard {} stopped after {} orders and {} trades", index, ordersSent, tradesMade);
+    }
+
+    /** Publishes the changed prices (all of them when a full refresh is due), split into batches. */
+    void publishPrices(long now) {
+        boolean full = now - nextFullRefreshNanos >= 0;
+        if (full) {
+            nextFullRefreshNanos = now + fullRefreshIntervalNanos;
+        }
+        nextFlushNanos = now + flushIntervalNanos;
+        List<InstrumentPrice> prices = engine.drainPrices(full);
+        for (int from = 0; from < prices.size(); from += PriceBatch.MAX_PRICES) {
+            List<InstrumentPrice> chunk = prices.subList(from, Math.min(prices.size(), from + PriceBatch.MAX_PRICES));
+            try {
+                pricePublisher.publish(new PriceBatch(index, ++priceSequence, full, List.copyOf(chunk)));
+            } catch (RuntimeException e) {
+                log.warn("Could not publish prices from shard {}: {}", index, e.toString());
+            }
+        }
     }
 
     private int safeStep() {
@@ -89,9 +128,5 @@ final class EngineShard implements Runnable {
 
     long tradesMade() {
         return tradesMade;
-    }
-
-    MatchingEngine engine() {
-        return engine;
     }
 }

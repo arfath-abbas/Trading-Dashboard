@@ -18,7 +18,8 @@ import org.springframework.context.SmartLifecycle;
  * spread evenly. Each shard hands out order ids {@code shard + 1, shard + 1 + shards, ...}, so ids
  * never clash between shards.
  *
- * <p>Which instruments are busy is chosen once from the bot seed (#16).
+ * <p>Which instruments are busy is chosen once from the bot seed (#16). The engine's start time is
+ * its run id, stamped on every trade so trade ids from different runs never clash.
  */
 public class ShardedEngine implements SmartLifecycle {
 
@@ -29,10 +30,14 @@ public class ShardedEngine implements SmartLifecycle {
     private final List<Thread> threads = new ArrayList<>();
     private volatile boolean running;
 
-    public ShardedEngine(List<Instrument> instruments, EngineProperties properties, TradePublisher publisher, Clock clock) {
+    public ShardedEngine(List<Instrument> instruments, EngineProperties properties, TradePublisher publisher,
+            PricePublisher pricePublisher, Clock clock) {
         int shardCount = properties.shards();
         EngineProperties.Bots bots = properties.bots();
         double[] weights = activityWeights(instruments.size(), bots);
+        long runId = clock.millis();
+        long flushNanos = properties.prices().flushInterval().toNanos();
+        long fullRefreshNanos = properties.prices().fullRefreshInterval().toNanos();
 
         for (int s = 0; s < shardCount; s++) {
             List<Instrument> mine = new ArrayList<>();
@@ -47,13 +52,13 @@ public class ShardedEngine implements SmartLifecycle {
                 holder[0].countTrade();
                 publisher.publish(trade);
             };
-            MatchingEngine engine = new MatchingEngine(mine, counting, clock, s + 1, shardCount);
+            MatchingEngine engine = new MatchingEngine(mine, counting, clock, s + 1, shardCount, runId);
             MarketBots shardBots = bots.enabled()
                     ? new MarketBots(engine, mine, myWeights.stream().mapToDouble(Double::doubleValue).toArray(),
                             new SplittableRandom(bots.seed() + s))
                     : null;
             RateLimiter limiter = new RateLimiter(bots.ordersPerSecond() / (double) shardCount);
-            holder[0] = new EngineShard(s, engine, shardBots, limiter);
+            holder[0] = new EngineShard(s, engine, shardBots, limiter, pricePublisher, flushNanos, fullRefreshNanos);
             shards.add(holder[0]);
         }
     }

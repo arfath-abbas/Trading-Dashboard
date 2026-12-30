@@ -1,5 +1,6 @@
 package io.github.arfathabbas.trading.engineservice;
 
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -7,9 +8,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * @param shards  number of engine threads; instruments are split evenly between them
  * @param bots    bot settings
+ * @param prices  conflated price feed settings
  */
 @ConfigurationProperties("engine")
-public record EngineProperties(int shards, Bots bots) {
+public record EngineProperties(int shards, Bots bots, Prices prices) {
 
     public EngineProperties {
         if (shards < 1) {
@@ -26,5 +28,12 @@ public record EngineProperties(int shards, Bots bots) {
      * @param busyWeight       how many times more often a busy instrument is picked than a quiet one
      */
     public record Bots(boolean enabled, int ordersPerSecond, long seed, int busyInstruments, int busyWeight) {
+    }
+
+    /**
+     * @param flushInterval        how often each shard publishes the prices that changed
+     * @param fullRefreshInterval  how often each shard publishes all its prices, changed or not
+     */
+    public record Prices(Duration flushInterval, Duration fullRefreshInterval) {
     }
 }

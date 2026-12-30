@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import io.github.arfathabbas.trading.contracts.Instrument;
+import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.contracts.TradeEvent;
 import io.github.arfathabbas.trading.engine.Side;
 import java.time.Clock;
@@ -31,7 +32,7 @@ class MatchingEngineTest {
 
         OrderResult result = engine.submitLimit("NOVA", Side.BUY, 10_100, 4);
 
-        TradeEvent expected = new TradeEvent("NOVA", 1, 10_050, 4, NOW);
+        TradeEvent expected = new TradeEvent("NOVA", NOW.toEpochMilli(), 1, 10_050, 4, NOW);
         assertThat(result.trades()).containsExactly(expected);
         assertThat(result.leftoverQuantity()).isZero();
         assertThat(published).containsExactly(expected);
@@ -69,7 +70,7 @@ class MatchingEngineTest {
     void orderIdsFollowTheConfiguredStartAndStep() {
         MatchingEngine shard = new MatchingEngine(
                 List.of(new Instrument("NOVA", "Nova Robotics plc", "Technology", 10_000)),
-                published::add, Clock.fixed(NOW, ZoneOffset.UTC), 2, 3);
+                published::add, Clock.fixed(NOW, ZoneOffset.UTC), 2, 3, 99);
 
         assertThat(shard.submitLimit("NOVA", Side.BUY, 9_000, 1).orderId()).isEqualTo(2);
         assertThat(shard.submitLimit("NOVA", Side.BUY, 9_000, 1).orderId()).isEqualTo(5);
@@ -98,6 +99,38 @@ class MatchingEngineTest {
     void ordersThatDoNotTradePublishNothing() {
         assertThat(engine.submitLimit("NOVA", Side.BUY, 9_000, 5).trades()).isEmpty();
         assertThat(published).isEmpty();
+    }
+
+    @Test
+    void priceFeedReportsOnlyChangedInstrumentsWithLatestState() {
+        assertThat(engine.drainPrices(false)).isEmpty();
+
+        engine.submitLimit("NOVA", Side.SELL, 10_050, 10);
+        engine.submitLimit("NOVA", Side.BUY, 10_050, 4);
+        engine.submitLimit("NOVA", Side.BUY, 10_050, 1);
+        engine.submitLimit("NOVA", Side.BUY, 9_900, 7);
+
+        assertThat(engine.drainPrices(false)).containsExactly(
+                new InstrumentPrice("NOVA", 10_050, 1, 5, 2, 9_900, 10_050, NOW));
+        assertThat(engine.drainPrices(false)).as("changes are forgotten once drained").isEmpty();
+    }
+
+    @Test
+    void cancellingTheBestOfferChangesThePriceFeed() {
+        OrderResult sell = engine.submitLimit("ZETA", Side.SELL, 510, 5);
+        engine.submitLimit("ZETA", Side.SELL, 520, 5);
+        engine.drainPrices(false);
+
+        engine.cancel("ZETA", sell.orderId());
+
+        assertThat(engine.drainPrices(false)).extracting(InstrumentPrice::bestAskCents).containsExactly(520L);
+    }
+
+    @Test
+    void fullDrainIncludesQuietInstrumentsAtTheirStartPrice() {
+        assertThat(engine.drainPrices(true)).containsExactly(
+                new InstrumentPrice("NOVA", 10_000, 0, 0, 0, 0, 0, NOW),
+                new InstrumentPrice("ZETA", 500, 0, 0, 0, 0, 0, NOW));
     }
 
     @Test

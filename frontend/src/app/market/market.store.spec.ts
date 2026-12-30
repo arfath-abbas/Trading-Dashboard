@@ -11,7 +11,10 @@ const row = (symbol: string, lastPriceCents: number): PriceRow => ({
   lastPriceCents,
   lastQuantity: 1,
   volume: 1,
-  updatedAt: '2026-12-30T10:00:00Z',
+  tradeCount: 1,
+  bestBidCents: lastPriceCents - 1,
+  bestAskCents: lastPriceCents + 1,
+  asOf: '2026-12-30T10:00:00Z',
 });
 
 describe('mergePrices', () => {

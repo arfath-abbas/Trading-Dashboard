@@ -25,17 +25,31 @@ describe('MarketWatch', () => {
     const page = fixture.nativeElement as HTMLElement;
     const firstRow = () => page.querySelector('tbody tr')?.textContent ?? '';
     expect(firstRow()).toContain('NOVA');
-    expect(firstRow()).toContain('No trades yet');
+    expect(firstRow()).toContain('Waiting for prices');
 
     stream.events.next({ kind: 'open' });
     stream.messages.next({
       type: 'updates',
-      prices: [{ symbol: 'NOVA', lastPriceCents: 10_250, lastQuantity: 7, volume: 1_200, updatedAt: '2026-12-30T10:00:00Z' }],
+      prices: [
+        {
+          symbol: 'NOVA',
+          lastPriceCents: 10_250,
+          lastQuantity: 7,
+          volume: 1_200,
+          tradeCount: 40,
+          bestBidCents: 10_240,
+          bestAskCents: 0,
+          asOf: '2026-12-30T10:00:00Z',
+        },
+      ],
     });
     await fixture.whenStable();
 
     expect(firstRow()).toContain('102.50');
     expect(firstRow()).toContain('1,200');
+    expect(firstRow()).toContain('102.40');
+    // No sellers (best ask 0) is shown as an en dash
+    expect(firstRow()).toContain('\u2013');
     expect(page.querySelector('[role="status"]')?.textContent?.trim()).toBe('Live');
   });
 });

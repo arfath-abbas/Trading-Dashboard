@@ -55,6 +55,18 @@ class EngineServiceApplicationTest {
     }
 
     @Test
+    void conflatedPriceBatchesArePublishedPerShard() {
+        List<ConsumerRecord<String, String>> received = consume(Topics.PRICES, "prices-test", 1);
+
+        ConsumerRecord<String, String> first = received.getFirst();
+        assertThat(first.key()).isIn("shard-0", "shard-1");
+        JsonNode json = JsonMapper.builder().build().readTree(first.value());
+        assertThat(json.get("full").asBoolean()).as("each shard starts with a full refresh").isTrue();
+        assertThat(json.get("prices")).hasSize(1_000);
+        assertThat(json.get("prices").get(0).get("bestBidCents").asLong()).isPositive();
+    }
+
+    @Test
     void healthEndpointReportsUp() {
         assertThat(mvc.get().uri("/actuator/health"))
                 .hasStatusOk()
@@ -65,18 +77,7 @@ class EngineServiceApplicationTest {
 
     @Test
     void botTradesArePublishedToKafkaAsPlainJson() {
-        List<ConsumerRecord<String, String>> received = new ArrayList<>();
-        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
-                ConsumerConfig.GROUP_ID_CONFIG, "engine-test",
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
-                new StringDeserializer(), new StringDeserializer())) {
-            consumer.subscribe(List.of(Topics.TRADES));
-            await().atMost(Duration.ofSeconds(30)).until(() -> {
-                consumer.poll(Duration.ofMillis(200)).forEach(received::add);
-                return !received.isEmpty();
-            });
-        }
+        List<ConsumerRecord<String, String>> received = consume(Topics.TRADES, "engine-test", 1);
 
         ConsumerRecord<String, String> first = received.getFirst();
         Set<String> symbols = Instruments.all().stream().map(Instrument::symbol).collect(Collectors.toSet());
@@ -89,5 +90,22 @@ class EngineServiceApplicationTest {
         assertThat(json.get("priceCents").asLong()).isPositive();
         assertThat(json.get("quantity").asLong()).isPositive();
         assertThat(json.get("executedAt").asString()).isNotBlank();
+        assertThat(json.get("runId").asLong()).isPositive();
+    }
+
+    private List<ConsumerRecord<String, String>> consume(String topic, String group, int atLeast) {
+        List<ConsumerRecord<String, String>> received = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, group,
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
+                new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(topic));
+            await().atMost(Duration.ofSeconds(30)).until(() -> {
+                consumer.poll(Duration.ofMillis(200)).forEach(received::add);
+                return received.size() >= atLeast;
+            });
+        }
+        return received;
     }
 }
