@@ -1,0 +1,132 @@
+# Trading Dashboard – Project Context
+
+Living notes for this project. Read this first in any new session, then continue the discussion.
+Update this file after every decision.
+
+## Status
+
+- **Phase:** building. Owner said "go ahead" on 30 Dec 2026.
+- **Milestone 0 (skeleton + CI): built and verified locally** (backend `mvnw verify` green, Angular build + Vitest green, Kafka/Redis/Postgres images start and pass health checks). Not yet committed or run on GitHub Actions; the owner does all git actions.
+- Next: milestone 1 (walking skeleton).
+
+## About the owner
+
+- Full-stack developer, 4+ years: Angular, Java, AWS. Job hunting for fintech and backend roles.
+- Building 3 complex portfolio projects for the resume, one per GitHub repo, worked on in parallel in separate workspaces:
+  1. `invoice-financing-platform`: Spring Boot trade-finance API with a lifecycle state machine and a double-entry ledger (separate repo).
+  2. `ai-document-assistant`: Angular + Spring Boot RAG app (separate repo).
+  3. **`trading-dashboard`: this repo.**
+- Every tool must solve a real problem in the project, so the owner can defend it in interviews.
+
+## How to work with the owner
+
+- Explain in plain, simple terms with everyday examples. Define technical terms on first use.
+- Ask 1–2 questions at a time, as A/B/C options plus "D. Not sure, explain more", with a recommendation and the reason.
+- Keep answers concise.
+
+## What this project is
+
+An Angular real-time trading dashboard backed by our own Spring Boot **order matching engine** (a mini stock exchange). Prices on screen come from real trades the engine makes, not made-up numbers.
+
+Planned flow: bots (fake traders) place orders → matching engine matches them → trades published to Kafka → gateway service keeps the latest prices in Redis and pushes live updates to the browser → Angular shows the big live table, charts and order book, and lets the user place orders.
+
+## Decisions made
+
+| # | Decision | Reason |
+|---|---|---|
+| 1 | Backend: **Java + Spring Boot** only (no Quarkus). Maven. | Matches job-ad keywords |
+| 2 | Frontend: **Angular**, in its own `frontend/` folder with its own `package.json` and build | Separate deployable unit |
+| 3 | Add an **order matching engine** to the project (instead of a simple fake price server) | Makes it full stack; shows Java concurrency and measured speed |
+| 4 | **One repo** for this project: `backend/`, `frontend/`, `docker-compose.yml`, `docs/`, `README.md`. Public on GitHub (`github.com/arfath-abbas/Trading-Dashboard`) | One link, one README, one `compose up` for recruiters |
+| 5 | **Free tiers only** for running and hosting | Owner is job hunting |
+| 6 | **Bots run on the backend** to generate volume. No in-browser mock data; the UI makes real backend calls | Realistic, and lets us measure real performance |
+| 7 | Tools: **Kafka** (engine → gateway), **Redis** (latest prices), **Postgres** where persistence is needed | Each solves a real problem here |
+| 8 | Local dev: Spring Boot and Angular run directly (`mvn spring-boot:run`, `ng serve`). **Podman** (already installed, free) runs only Kafka, Redis and Postgres, plus Testcontainers. Our own apps are containerised only for deployment | Kafka/Redis don't run well natively on Windows; no free managed Kafka |
+| 9 | Repo lives at `C:\Personal\Trading-Dashboard` (moved out of the work OneDrive folder) | Avoids OneDrive sync slowing builds |
+| 10 | Big table = **market watch of 10,000 instruments** (one row per instrument: latest price, change, volume) as the main screen, plus a small **"My orders"** panel showing the user's own orders and their status. So the engine runs 10,000 order books and bots spread trading across them | Market watch is the hardest live-rendering test (rows change constantly), which backs the resume line; "My orders" is needed anyway for order entry and stays small |
+| 11 | **WebSocket** for live updates (server → browser), with the browser **subscribing only to the rows on screen** and changing the subscription as the user scrolls. **REST** for placing and cancelling orders | WebSocket is the trading-screen standard and a common fintech job-ad keyword; two-way line makes scroll-based subscribing easy. REST keeps orders simple request-and-reply, documented in OpenAPI and easy to test |
+| 12 | Angular state: **NgRx SignalStore** (signals-based NgRx). **RxJS** handles the incoming WebSocket stream and feeds the store | Signals redraw only changed cells, which matters with 10,000 live rows; still gives the NgRx job-ad keyword without classic NgRx's boilerplate and per-tick overhead |
+| 13 | Order types: **limit, market, cancel**. Engine handles price-then-time queue priority, partial fills and market orders walking the book. Amend, IOC and FOK are stretch goals | Covers the core matching logic interviewers ask about without extra edge cases up front |
+| 14 | Instruments: **10,000 made-up companies**, each with code, name, sector and starting price, **generated from a fixed seed** (same list every run) | Avoids misleading real names with fake prices; sectors give the table something to filter/group by; fixed seed makes tests and demo repeatable |
+| 15 | Bots: **market makers** (always quote a buy and a slightly higher sell price) + **takers** (randomly trade against them, often with market orders) + **personalities**: trend followers and random **sector news events** that move a whole sector | Realistic, always-filled order book and steady trades; personalities make charts more interesting and use the sectors from #14 |
+| 16 | Bot activity: **adjustable rate**. Calm default for the hosted demo (shared free server); local **stress mode** runs flat out for benchmarks. Activity is skewed: a few hundred busy instruments, the rest quiet | Keeps the shared server light while still producing big measured throughput numbers; skew mimics real markets |
+
+Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's request. The owner may override any of them.
+
+| # | Decision | Reason |
+|---|---|---|
+| 17 | Login: **one-click guest login**. "Start demo" creates a temporary trader; the backend issues a signed **JWT** checked by **Spring Security** on every REST call and on the WebSocket connection. Guest accounts expire (about 24 h) and are cleaned up; guest creation is rate-limited per IP. No Keycloak | No sign-up friction for recruiters; each visitor has their own orders; still shows real security work. Keycloak costs too much memory on the shared server |
+| 18 | Money and holdings: each guest starts with **fake cash and some shares**. A **pre-trade risk check** rejects orders the trader can't afford or shares they don't hold. **Positions panel with live profit/loss**. Simple cash and share counts, not a full ledger. Bots are exempt from risk checks (treated as exchange-run liquidity) | Live P&L reuses live prices; risk checks are a realistic, recognisable detail; ledgers are already covered by the invoice-financing project |
+| 19 | Persistence: live **order books stay in memory** in the engine (speed). **Postgres** stores instruments, guest traders, user orders and their status, trades, cash and positions, and **1-minute price candles** for chart history. Written by a **Kafka consumer in batches**, so the database never slows matching. Bot orders are not stored one by one (only their trades). Hosted demo keeps a limited history window. On engine restart, books start empty (bots refill) and users' waiting orders are cancelled, like an exchange closing for the day. Schema changes via **Flyway** | Keeps matching fast; stores only what the UI and charts need; versioned schema |
+| 20 | Big table: **own table built on Angular CDK virtual scroll** (only visible rows are drawn), with sorting, filtering by sector and text, and cells that briefly flash when the price moves. Incoming updates are applied in batches, at most once per screen frame. No AG Grid | This is the performance work the resume line claims; full control for measuring |
+| 21 | Charts: **TradingView Lightweight Charts** (free, Apache 2.0, built for candlestick charts, canvas-based, small). Its licence requires crediting TradingView, so keep its default attribution logo on | Made for financial charts and fast; free |
+| 22 | Tests and Angular version: **Playwright** for end-to-end tests; **Vitest** for Angular unit tests (Angular CLI default since v21); backend **JUnit 5 + Testcontainers**. Use the **latest stable Angular** at setup (v22, released June 2026; re-check), standalone components, OnPush/zoneless | Playwright is free, multi-browser, runs in GitHub Actions and can wait for live WebSocket data; Vitest is Angular's current default |
+| 23 | Visual style: **dark "modern trading terminal"** look with our own design tokens (CSS variables), not the default Angular Material look. Angular CDK for behaviour only. Monospaced numbers so digits line up (e.g. JetBrains Mono, free) plus a clean text font (e.g. Inter, free). Up/down shown with **colour plus arrow/sign** (never colour alone), WCAG AA contrast | Distinctive rather than template-looking; accessible for colour-blind users |
+| 26 | **Dark and light themes with a toggle** (owner's decision, replaces "dark only" in #23). First visit follows the device's setting (`prefers-color-scheme`); the user's choice is remembered in the browser (localStorage). Both themes come from the same design tokens; charts switch colours too; both themes must pass WCAG AA contrast, including the up/down flashes | Owner wants users to choose; CSS-variable tokens make a second theme cheap |
+| 24 | Order of work: **walking skeleton first**, then widen (see Milestones). Rejected: building layer by layer (integration problems found late) and UI-first with fake data (conflicts with #6) | Something real and demoable early; proves the whole pipeline before scaling |
+| 25 | CI from day one: GitHub Actions builds and tests on every push from milestone 0 | Catches breakage early; recruiters see green builds |
+| 27 | Backend split (Kiro's pick at "go ahead"; owner may override): Maven multi-module `backend/` with **`engine-core`** (plain Java, no Spring: books + matching, unit tests, JMH), **`engine-service`** (Spring Boot, port 8081: runs the books and bots in-process, publishes trades/prices to Kafka) and **`gateway-service`** (Spring Boot, port 8080: guest login/JWT, order REST API, WebSocket, Redis, Postgres). Base package `io.github.arfathabbas.trading`. Spring Boot 4.2.1, Java 25, Maven wrapper | Matching logic testable and benchmarkable without Spring; only two JVMs on the shared free server |
+
+## Built so far (milestone 0)
+
+- `backend/`: parent POM (Spring Boot 4.2.1 parent, JaCoCo 0.8.16 report on `verify`), three modules, Maven wrapper (Maven 3.9.16). Each service has an `/actuator/health` test. Mockito is loaded as a Java agent in the service modules (self-attaching is blocked by future JDKs).
+- `frontend/`: Angular 22.3 (CLI 22.3.2), standalone, zoneless, SCSS, routing, no SSR, Vitest. Welcome page replaced by a placeholder.
+- `docker-compose.yml`: Kafka 4.4.0 (KRaft, single node), Redis 8.12 (no persistence), Postgres 18. Ports bound to 127.0.0.1, overridable (`KAFKA_PORT`, `REDIS_PORT`, `POSTGRES_PORT`) in case other projects use the defaults. Dev-only credentials `trading`/`trading`.
+- `.github/workflows/ci.yml`: backend `mvnw verify` (Temurin 25) + coverage artifact; frontend `npm ci`, tests, build (Node 24).
+- Root `README.md`, `.gitignore`, `.gitattributes` (LF in repo, CRLF for `.cmd`).
+
+## Milestones (agreed order)
+
+0. Repo skeleton, GitHub Actions CI, `docker-compose.yml` for Kafka, Redis and Postgres.
+1. **Walking skeleton:** 1 instrument, 1 simple bot. Engine → Kafka → gateway → Redis → WebSocket → one live row in Angular.
+2. Matching engine core: price-time order book, limit/market/cancel, partial fills, unit tests, JMH benchmark.
+3. Scale to 10,000 seeded instruments; market makers and takers; adjustable rate; skewed activity.
+4. Gateway: per-row WebSocket subscriptions, Redis latest prices, Postgres persistence (trades, candles), Testcontainers tests.
+5. Angular market watch: CDK virtual table, SignalStore, sorting and filtering, flash on change, dark/light theme toggle.
+6. Guest login (JWT), order entry (REST + OpenAPI), My orders, risk check, Positions with live P&L.
+7. Instrument detail page: candlestick chart and live order book view; bot personalities (trend followers, sector news).
+8. Quality: Playwright e2e, 80%+ JaCoCo, accessibility pass, Lighthouse, performance report numbers.
+9. Deploy (arm64 images on GHCR, frontend on Cloudflare Pages, backend on the shared Oracle server once that's set up), README with diagram, demo GIF, resume line.
+
+Stretch goals: amend/IOC/FOK orders.
+
+## Quality bar (agreed)
+
+- Unit tests, Testcontainers integration tests, end-to-end tests, 80%+ backend coverage (JaCoCo).
+- OpenAPI docs, Docker/OCI images (arm64-compatible), GitHub Actions CI.
+- Lazy-loaded routes and accessibility in the Angular app.
+- Performance report: Lighthouse scores, rows rendered, updates per second, engine throughput (orders/second, JMH).
+- README with an architecture diagram, a 2-minute demo video/GIF and measured numbers.
+- A distinctive visual identity, not a generic template look.
+- Resume line written only after it's built and measured, e.g. "Built a real-time Angular dashboard rendering [N] live-updating rows with virtual scrolling and [NgRx/signals]; Lighthouse performance [score]."
+
+## Free hosting facts (checked during planning; re-check before relying on them)
+
+- Frontend: Cloudflare Pages / Netlify / GitHub Pages.
+- Backends + Kafka + Redis: one Oracle Cloud Always Free ARM server (2 CPU / 12 GB RAM since June 2026), **shared with the other 2 projects**. Keep JVM memory lean and images arm64-compatible. The shared server setup is decided in the invoice-financing workspace; don't set up cloud hosting here until asked.
+- No managed Kafka on a free tier (Aiven's free Kafka is retired on 16 Jan 2027). Self-host a single-node Kafka (KRaft).
+- Upstash Redis free tier (500K commands/month) is too small for live price ticks. Self-host Redis.
+- Render free services sleep after 15 idle minutes (about a 1-minute wake-up), so they're bad for WebSocket demos.
+- AWS: new accounts get up to $200 in credits, and the free plan closes after 6 months, so use it only for short demos.
+- CI: GitHub Actions (free for public repos). Images: GitHub Container Registry.
+
+## Local environment (checked)
+
+- JDK 25 LTS (`JAVA_HOME` = `C:\Users\615046875\.jdks\ms-25.0.4.1`, not on PATH), Maven 3.9.16, Node 24.21, npm 11.19.
+- Angular CLI is not installed globally (use `npx`).
+- Podman at `%LOCALAPPDATA%\Programs\Podman` (not on PATH), WSL2 machine `podman-machine-default`.
+- The laptop sits behind Zscaler, so network CLI tools may need the CA bundle. Maven: `MAVEN_OPTS` pointing at a truststore copy with the Zscaler root (`%TEMP%\cacerts-zscaler`). npm: `NODE_EXTRA_CA_CERTS`. A first `npm install` can drop with ECONNRESET; a retry worked.
+- npm 11 blocks package install scripts by default (esbuild, lmdb, @parcel/watcher, msgpackr-extract are listed). Build and tests work without them, so they are left unapproved.
+- **Podman has no compose provider** (`podman compose` needs `docker-compose` or `podman-compose`; neither installed, no Python). Until one is installed, the helper services can only be started one by one with `podman run`.
+- Podman machine must be started (`podman machine start`) before use.
+- Git: global identity is the BT work account. This repo needs a personal identity and GitHub credentials (owner to configure; agent never changes git config).
+
+## Open decisions
+
+The original list (big table, live updates, state, order types, bots, login, Postgres, charts/table, e2e tool, visual style, milestones) is all decided (#10–#26).
+
+Left for the design step, before or during milestone 1:
+
+- How user orders reach the engine (service split itself is decided, #27).
+- Where the risk check and cash/positions live.
+- Exact numbers: demo bot rate, history window, guest expiry, starting cash.

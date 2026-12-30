@@ -1,0 +1,54 @@
+# Trading Dashboard
+
+A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
+
+> **Status:** milestone 0 (project skeleton and CI). Features, architecture diagram, demo and measured numbers will be added as they're built.
+
+## Layout
+
+| Folder | What it is |
+|---|---|
+| `backend/engine-core` | Plain-Java order books and matching logic (no Spring), unit tested and benchmarked on its own |
+| `backend/engine-service` | Spring Boot app that runs the order books and bots, and publishes trades and prices to Kafka |
+| `backend/gateway-service` | Spring Boot app the browser talks to: login, order REST API, live WebSocket updates, Redis and Postgres |
+| `frontend` | Angular app |
+| `docker-compose.yml` | Kafka, Redis and Postgres for local development |
+| `docs` | Project notes and decisions |
+
+## Prerequisites
+
+- JDK 25
+- Node 24 and npm 11
+- Podman (or Docker) with a compose provider
+
+## Run locally
+
+1. Start Kafka, Redis and Postgres:
+
+   ```sh
+   podman compose up -d
+   ```
+
+2. Build the backend once, then start each service (in separate terminals, from `backend/`):
+
+   ```sh
+   ./mvnw install -DskipTests
+   ./mvnw -pl engine-service spring-boot:run    # http://localhost:8081
+   ./mvnw -pl gateway-service spring-boot:run   # http://localhost:8080
+   ```
+
+3. Start the Angular app (from `frontend/`):
+
+   ```sh
+   npm install
+   npm start                                    # http://localhost:4200
+   ```
+
+## Tests
+
+```sh
+cd backend && ./mvnw verify          # unit tests + JaCoCo coverage report
+cd frontend && npm test -- --watch=false
+```
+
+CI runs both on every push and pull request (`.github/workflows/ci.yml`).
