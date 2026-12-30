@@ -2,7 +2,7 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 4. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. Features, architecture diagram and demo will be added as they're built.
+> **Status:** milestone 5. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. The Angular market watch shows all 10,000 instruments in a virtual-scrolling table with search, sector filter, sorting, flashing price changes and dark/light themes, and streams live prices only for the rows on screen. Order entry, charts, architecture diagram and demo come next.
 
 ## Measured so far
 

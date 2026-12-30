@@ -1,1 +1,246 @@
-/* You can add global styles to this file, and also import other style files */
+// Design tokens (#23, #26): every colour comes from these variables, so the dark and light themes
+// are just two sets of values. Text colours are chosen to pass WCAG AA contrast (4.5:1) on the
+// surfaces they sit on, in both themes. Up/down is never shown by colour alone (arrows and signs too).
+
+:root,
+:root[data-theme='dark'] {
+  --bg: #0a0d12;
+  --surface: #10151c;
+  --surface-raised: #161d27;
+  --row-alt: #121820;
+  --row-hover: #1b2430;
+  --border: #222b37;
+  --text: #e7eaef;
+  --text-muted: #94a0b2;
+  --accent: #f5a524;
+  --accent-text: #f5b041;
+  --up: #3ddc84;
+  --down: #ff7070;
+  --warning: #f5c84c;
+  --flash-up: rgb(61 220 132 / 32%);
+  --flash-down: rgb(255 112 112 / 32%);
+  --focus: #f5a524;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #f4f3ee;
+  --surface: #ffffff;
+  --surface-raised: #fbfaf7;
+  --row-alt: #f8f7f3;
+  --row-hover: #eeece4;
+  --border: #d9d6cc;
+  --text: #15181d;
+  --text-muted: #555d6b;
+  --accent: #c47a00;
+  --accent-text: #8a5200;
+  --up: #0b7a3e;
+  --down: #c3262b;
+  --warning: #8a5a00;
+  --flash-up: rgb(11 122 62 / 20%);
+  --flash-down: rgb(195 38 43 / 18%);
+  --focus: #8a5200;
+  color-scheme: light;
+}
+
+:root {
+  --font-ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-numbers: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --market-columns: 6.5rem minmax(11rem, 1.8fr) minmax(7rem, 0.9fr) repeat(3, minmax(6rem, 0.8fr)) minmax(7.5rem, 0.9fr) minmax(7rem, 0.9fr);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+input[type='search'],
+select {
+  height: 2rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+input[type='search'] {
+  width: 16rem;
+}
+
+input::placeholder {
+  color: var(--text-muted);
+}
+
+// Market watch rows (header and body share the same column grid)
+
+.market-row {
+  display: grid;
+  grid-template-columns: var(--market-columns);
+  align-items: center;
+  height: var(--row-height, 32px);
+  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--border);
+
+  &:nth-child(even) {
+    background: var(--row-alt);
+  }
+
+  &:hover {
+    background: var(--row-hover);
+  }
+
+  &.head {
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .cell {
+    padding: 0 0.5rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .num {
+    text-align: right;
+    font-family: var(--font-numbers);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8125rem;
+  }
+
+  .symbol {
+    font-family: var(--font-numbers);
+    font-weight: 600;
+    color: var(--accent-text);
+  }
+
+  .sector {
+    color: var(--text-muted);
+  }
+
+  .change[data-direction='up'] {
+    color: var(--up);
+  }
+
+  .change[data-direction='down'] {
+    color: var(--down);
+  }
+
+  .last {
+    border-radius: 3px;
+  }
+
+  // Two identical animations per direction: switching between them restarts the flash
+  .flash-up-a {
+    animation: flash-up-a 700ms ease-out;
+  }
+  .flash-up-b {
+    animation: flash-up-b 700ms ease-out;
+  }
+  .flash-down-a {
+    animation: flash-down-a 700ms ease-out;
+  }
+  .flash-down-b {
+    animation: flash-down-b 700ms ease-out;
+  }
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+
+  .num & {
+    justify-content: flex-end;
+  }
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+[aria-sort='ascending'] .sort,
+[aria-sort='descending'] .sort {
+  color: var(--text);
+}
+
+.sort-mark {
+  width: 0.6rem;
+  display: inline-block;
+}
+
+@keyframes flash-up-a {
+  from { background: var(--flash-up); }
+  to { background: transparent; }
+}
+@keyframes flash-up-b {
+  from { background: var(--flash-up); }
+  to { background: transparent; }
+}
+@keyframes flash-down-a {
+  from { background: var(--flash-down); }
+  to { background: transparent; }
+}
+@keyframes flash-down-b {
+  from { background: var(--flash-down); }
+  to { background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .market-row [class*='flash-'] {
+    animation: none;
+  }
+}

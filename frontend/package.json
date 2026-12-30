@@ -11,12 +11,15 @@
   "private": true,
   "packageManager": "npm@11.19.0",
   "dependencies": {
+    "@angular/cdk": "~22.3.0",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/jetbrains-mono": "^6.0.2",
     "@ngrx/signals": "^22.0.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"

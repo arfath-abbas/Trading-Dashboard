@@ -40,6 +40,11 @@ public class PriceBoard {
         return rows;
     }
 
+    /** Current row for one symbol, or null if not seen yet. */
+    public InstrumentPrice get(String symbol) {
+        return latest.get(symbol);
+    }
+
     /** Current rows for the given symbols; symbols not seen yet are left out. */
     public List<InstrumentPrice> snapshot(Collection<String> symbols) {
         List<InstrumentPrice> rows = new ArrayList<>(symbols.size());

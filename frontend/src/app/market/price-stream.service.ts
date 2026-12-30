@@ -17,29 +17,48 @@ export type StreamEvent = { kind: 'open' } | { kind: 'closed' };
 /**
  * The live price WebSocket (/ws/prices on the same host; the dev server proxies it to the gateway).
  *
- * Reconnects by itself with growing delays, re-sends the subscription each time it reconnects, and
- * treats {@link SILENCE_LIMIT_MS} without any message (not even a heartbeat) as a dropped connection.
+ * {@link watch} says which symbols the browser shows right now; the latest list is sent on every
+ * change and again after each reconnect. Reconnects by itself with growing delays, and treats
+ * {@link SILENCE_LIMIT_MS} without any message (not even a heartbeat) as a dropped connection.
  */
 @Injectable({ providedIn: 'root' })
 export class PriceStreamService {
   private readonly events = new Subject<StreamEvent>();
+  private socket: WebSocketSubject<SubscribeMessage | ServerMessage> | null = null;
+  private open = false;
+  private symbols: string[] = [];
 
   /** Open/closed events for the current connection. */
   readonly connectionEvents: Observable<StreamEvent> = this.events.asObservable();
 
-  /** Opens the WebSocket, subscribes to the symbols and emits price messages until unsubscribed. */
-  prices(symbols: string[]): Observable<PricesMessage> {
+  /** Replaces the watched symbols. Sent now if connected, otherwise as soon as the connection opens. */
+  watch(symbols: string[]): void {
+    this.symbols = symbols;
+    if (this.socket && this.open) {
+      this.socket.next({ type: 'subscribe', symbols });
+    }
+  }
+
+  /** Opens the WebSocket and emits price messages until unsubscribed, reconnecting as needed. */
+  connect(): Observable<PricesMessage> {
     return defer(() => {
       const socket: WebSocketSubject<SubscribeMessage | ServerMessage> = webSocket({
         url: this.url(),
         openObserver: {
           next: () => {
+            this.open = true;
             this.events.next({ kind: 'open' });
-            socket.next({ type: 'subscribe', symbols });
+            socket.next({ type: 'subscribe', symbols: this.symbols });
           },
         },
-        closeObserver: { next: () => this.events.next({ kind: 'closed' }) },
+        closeObserver: {
+          next: () => {
+            this.open = false;
+            this.events.next({ kind: 'closed' });
+          },
+        },
       });
+      this.socket = socket;
       return (socket as Observable<ServerMessage>).pipe(
         // No message at all for too long: give up on this connection (retry opens a new one)
         timeout({ each: SILENCE_LIMIT_MS }),

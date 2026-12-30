@@ -22,6 +22,17 @@ export interface PriceRow {
   asOf: string;
 }
 
+/**
+ * GET /api/prices/summary: the latest prices of every instrument as parallel arrays, in the same
+ * order as GET /api/instruments. 0 means not known yet.
+ */
+export interface PriceSummary {
+  lastPriceCents: number[];
+  bestBidCents: number[];
+  bestAskCents: number[];
+  volume: number[];
+}
+
 /** Browser to server: replaces the whole list of watched symbols. */
 export interface SubscribeMessage {
   type: 'subscribe';
@@ -43,7 +54,22 @@ export type ServerMessage = PricesMessage | HeartbeatMessage;
 
 export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting';
 
-/** One row of the market watch table. Price is null until the first price batch arrives. */
-export interface MarketRow extends Instrument {
-  price: PriceRow | null;
+/** Which way the last price moved on its latest change; drives the cell flash. */
+export type Tick = 'up' | 'down' | null;
+
+/** What one market watch row shows. Held in its own signal, so a change redraws only that row. */
+export interface RowState {
+  lastPriceCents: number;
+  bestBidCents: number;
+  bestAskCents: number;
+  volume: number;
+  tick: Tick;
+  /** Goes up by one on every live last-price change, so the flash animation can restart. */
+  version: number;
 }
+
+export type SortKey = 'symbol' | 'name' | 'sector' | 'bid' | 'ask' | 'last' | 'change' | 'volume';
+export type SortDirection = 'asc' | 'desc';
+
+/** Columns whose order changes as prices move; sorting by them is refreshed every few seconds. */
+export const LIVE_SORT_KEYS: readonly SortKey[] = ['bid', 'ask', 'last', 'change', 'volume'];

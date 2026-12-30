@@ -1,33 +1,92 @@
-// Placeholder styling for the walking skeleton. The real visual style (#23, #26) comes in milestone 5.
+// Layout of the market watch. Colours, fonts and the row/cell look live in styles.scss (design tokens).
 
-.heading {
+:host {
   display: flex;
-  align-items: baseline;
-  gap: 1rem;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.market {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0.75rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.filters {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.count {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
 }
 
 .status {
-  margin: 0;
-  font-size: 0.875rem;
+  margin: 0 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+
+  &[data-status='live'] {
+    color: var(--up);
+  }
+
+  &[data-status='reconnecting'] {
+    color: var(--warning);
+  }
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .error {
-  color: #b00020;
+  margin: 0;
+  color: var(--down);
 }
 
-table {
-  border-collapse: collapse;
-  width: 100%;
+.table {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow: hidden;
 }
 
-th,
-td {
-  padding: 0.25rem 0.75rem;
-  border-bottom: 1px solid #ccc;
-  text-align: left;
+.body {
+  flex: 1;
+  min-height: 240px;
 }
 
-.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+.empty {
+  margin: 1rem;
+  color: var(--text-muted);
 }

@@ -1,35 +1,39 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { PriceRow } from './market.models';
-import { INTERIM_VISIBLE_ROWS, MarketStore, mergePrices } from './market.store';
+import { PriceSummary } from './market.models';
+import { FRAME_SCHEDULER, MarketStore, MAX_WATCHED_SYMBOLS, nextRowState } from './market.store';
 import { PriceStreamService, reconnectDelayMs } from './price-stream.service';
-import { FakePriceStream, NOVA } from './testing';
+import { ARCO, FakePriceStream, ManualFrames, NOVA, priceRow, ZETA } from './testing';
 
-const row = (symbol: string, lastPriceCents: number): PriceRow => ({
-  symbol,
-  lastPriceCents,
-  lastQuantity: 1,
-  volume: 1,
-  tradeCount: 1,
-  bestBidCents: lastPriceCents - 1,
-  bestAskCents: lastPriceCents + 1,
-  asOf: '2026-12-30T10:00:00Z',
-});
+const INSTRUMENTS = [ARCO, NOVA, ZETA]; // sorted by symbol, like the real list
 
-describe('mergePrices', () => {
-  it('replaces rows by symbol and keeps the others', () => {
-    const current = { NOVA: row('NOVA', 100), ZETA: row('ZETA', 200) };
+function summary(last: number[], volume: number[]): PriceSummary {
+  return {
+    lastPriceCents: last,
+    bestBidCents: last.map((p) => p - 1),
+    bestAskCents: last.map((p) => p + 1),
+    volume,
+  };
+}
 
-    const next = mergePrices(current, { type: 'updates', prices: [row('NOVA', 150)] });
+describe('nextRowState', () => {
+  it('records which way the price moved and counts live changes', () => {
+    const first = nextRowState(null, priceRow('NOVA', 100));
+    expect(first.tick).toBeNull();
+    expect(first.version).toBe(0);
 
-    expect(next).toEqual({ NOVA: row('NOVA', 150), ZETA: row('ZETA', 200) });
-    expect(current.NOVA.lastPriceCents).toBe(100);
-  });
+    const up = nextRowState(first, priceRow('NOVA', 105));
+    expect(up.tick).toBe('up');
+    expect(up.version).toBe(1);
 
-  it('returns the same object for an empty batch', () => {
-    const current = { NOVA: row('NOVA', 100) };
-    expect(mergePrices(current, { type: 'updates', prices: [] })).toBe(current);
+    const quoteOnly = nextRowState(up, priceRow('NOVA', 105, { bestBidCents: 90 }));
+    expect(quoteOnly.version).toBe(1);
+    expect(quoteOnly.bestBidCents).toBe(90);
+
+    const down = nextRowState(quoteOnly, priceRow('NOVA', 101));
+    expect(down.tick).toBe('down');
+    expect(down.version).toBe(2);
   });
 });
 
@@ -41,13 +45,20 @@ describe('reconnectDelayMs', () => {
 
 describe('MarketStore', () => {
   let stream: FakePriceStream;
+  let frames: ManualFrames;
   let http: HttpTestingController;
   let store: InstanceType<typeof MarketStore>;
 
   beforeEach(() => {
     stream = new FakePriceStream();
+    frames = new ManualFrames();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: PriceStreamService, useValue: stream }],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PriceStreamService, useValue: stream },
+        { provide: FRAME_SCHEDULER, useValue: frames.schedule },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
     store = TestBed.inject(MarketStore);
@@ -55,21 +66,104 @@ describe('MarketStore', () => {
 
   afterEach(() => http.verify());
 
-  it('loads instruments, subscribes to their symbols and applies live prices', () => {
+  function start(prices = summary([2_100, 10_000, 450], [10, 300, 20])): void {
     store.start();
-    http.expectOne('/api/instruments').flush([NOVA]);
+    http.expectOne('/api/instruments').flush(INSTRUMENTS);
+    http.expectOne('/api/prices/summary').flush(prices);
+  }
 
-    expect(stream.subscribedSymbols).toEqual(['NOVA']);
-    expect(store.rows()).toEqual([{ ...NOVA, price: null }]);
+  it('loads instruments and fills every row from the price summary', () => {
+    start();
 
-    stream.messages.next({ type: 'updates', prices: [row('NOVA', 10_250)] });
+    expect(store.totalInstruments()).toBe(3);
+    expect(store.rowFor('NOVA')()?.lastPriceCents).toBe(10_000);
+    expect(store.rowFor('ZETA')()?.volume).toBe(20);
+    expect(stream.connected).toBe(true);
+  });
 
-    expect(store.rows()[0].price?.lastPriceCents).toBe(10_250);
+  it('leaves rows empty that the summary does not know yet', () => {
+    start(summary([0, 10_000, 0], [0, 1, 0]));
+
+    expect(store.rowFor('ARCO')()).toBeNull();
+  });
+
+  it('applies live updates together on the next frame', () => {
+    start();
+
+    stream.messages.next({ type: 'updates', prices: [priceRow('NOVA', 10_100)] });
+    stream.messages.next({ type: 'updates', prices: [priceRow('NOVA', 10_200), priceRow('ZETA', 460)] });
+
+    expect(frames.pending).toBe(1);
+    expect(store.rowFor('NOVA')()?.lastPriceCents).toBe(10_000);
+
+    frames.run();
+
+    expect(store.rowFor('NOVA')()?.lastPriceCents).toBe(10_200);
+    expect(store.rowFor('NOVA')()?.tick).toBe('up');
+    expect(store.rowFor('ZETA')()?.tick).toBe('up');
+  });
+
+  it('filters by text in symbol or name, and by sector', () => {
+    start();
+
+    store.setSearch('robot');
+    expect(store.visible().map((i) => i.symbol)).toEqual(['NOVA']);
+
+    store.setSearch('a');
+    store.setSector('Energy');
+    expect(store.visible().map((i) => i.symbol)).toEqual(['ZETA']);
+
+    store.setSector(null);
+    store.setSearch('');
+    expect(store.visible()).toHaveLength(3);
+  });
+
+  it('sorts text columns A to Z first and number columns highest first', () => {
+    start();
+
+    store.toggleSort('name');
+    expect(store.visible().map((i) => i.symbol)).toEqual(['ARCO', 'NOVA', 'ZETA']);
+    store.toggleSort('name');
+    expect(store.visible().map((i) => i.symbol)).toEqual(['ZETA', 'NOVA', 'ARCO']);
+
+    store.toggleSort('volume');
+    expect(store.sortDirection()).toBe('desc');
+    expect(store.visible().map((i) => i.symbol)).toEqual(['NOVA', 'ZETA', 'ARCO']);
+  });
+
+  it('sorts by change from the start price', () => {
+    // ARCO +5%, NOVA 0%, ZETA -10%
+    start();
+
+    store.toggleSort('change');
+
+    expect(store.visible().map((i) => i.symbol)).toEqual(['ARCO', 'NOVA', 'ZETA']);
+  });
+
+  it('does not reorder on every live tick, only when re-sorted', () => {
+    start();
+    store.toggleSort('last');
+    expect(store.visible()[0].symbol).toBe('NOVA');
+
+    stream.messages.next({ type: 'updates', prices: [priceRow('ZETA', 50_000)] });
+    frames.run();
+    expect(store.visible()[0].symbol).toBe('NOVA');
+
+    store.resort();
+    expect(store.visible()[0].symbol).toBe('ZETA');
+  });
+
+  it('watches only new symbol lists, capped at the gateway limit', () => {
+    store.watch(['NOVA', 'ZETA']);
+    store.watch(['NOVA', 'ZETA']);
+    store.watch(Array.from({ length: 300 }, (_, i) => `S${i}`));
+
+    expect(stream.watched).toHaveLength(2);
+    expect(stream.watched[1]).toHaveLength(MAX_WATCHED_SYMBOLS);
   });
 
   it('tracks whether the connection is live', () => {
-    store.start();
-    http.expectOne('/api/instruments').flush([NOVA]);
+    start();
     expect(store.connection()).toBe('connecting');
 
     stream.events.next({ kind: 'open' });
@@ -86,20 +180,21 @@ describe('MarketStore', () => {
     expect(store.error()).toContain('Could not load instruments');
   });
 
-  it('shows and subscribes to only the first rows of a long list', () => {
-    const many = Array.from({ length: INTERIM_VISIBLE_ROWS + 50 }, (_, i) => ({ ...NOVA, symbol: `S${i}` }));
-
+  it('still streams prices when the summary fails', () => {
     store.start();
-    http.expectOne('/api/instruments').flush(many);
+    http.expectOne('/api/instruments').flush(INSTRUMENTS);
+    http.expectOne('/api/prices/summary').flush('down', { status: 503, statusText: 'Service Unavailable' });
 
-    expect(store.rows().length).toBe(INTERIM_VISIBLE_ROWS);
-    expect(store.totalInstruments()).toBe(INTERIM_VISIBLE_ROWS + 50);
-    expect(stream.subscribedSymbols?.length).toBe(INTERIM_VISIBLE_ROWS);
+    stream.messages.next({ type: 'snapshot', prices: [priceRow('NOVA', 10_050)] });
+    frames.run();
+
+    expect(store.rowFor('NOVA')()?.lastPriceCents).toBe(10_050);
   });
 
   it('starts only once', () => {
     store.start();
     store.start();
-    http.expectOne('/api/instruments').flush([NOVA]);
+    http.expectOne('/api/instruments').flush(INSTRUMENTS);
+    http.expectOne('/api/prices/summary').flush(summary([1, 1, 1], [0, 0, 0]));
   });
 });

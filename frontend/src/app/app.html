@@ -1,7 +1,22 @@
-<header>
-  <h1>Trading Dashboard</h1>
+<header class="app-header">
+  <a class="brand" href="/" aria-label="Trading Dashboard home">
+    <span class="mark" aria-hidden="true">◆</span>
+    <span class="name">Trading Dashboard</span>
+    <span class="tag">simulated exchange</span>
+  </a>
+
+  <button
+    type="button"
+    class="theme-toggle"
+    (click)="theme.toggle()"
+    [attr.aria-label]="theme.theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+  >
+    <span aria-hidden="true">{{ theme.theme() === 'dark' ? '☀' : '☾' }}</span>
+    <span class="label">{{ theme.theme() === 'dark' ? 'Light' : 'Dark' }}</span>
+  </button>
 </header>
 
-<main>
+<main class="app-main">
+  <h1 class="visually-hidden">Trading Dashboard</h1>
   <router-outlet />
 </main>

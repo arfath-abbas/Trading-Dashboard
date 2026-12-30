@@ -9,6 +9,7 @@ import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.contracts.PriceBatch;
 import io.github.arfathabbas.trading.contracts.TradeEvent;
 import io.github.arfathabbas.trading.contracts.Topics;
+import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
 import io.github.arfathabbas.trading.gateway.prices.RedisPriceStore;
 import java.net.URI;
 import java.time.Duration;
@@ -77,6 +78,9 @@ class GatewayServiceApplicationTest {
 
     @Autowired
     private RedisPriceStore store;
+
+    @Autowired
+    private PriceBoard board;
 
     private KafkaProducer<String, String> producer;
 
@@ -188,6 +192,20 @@ class GatewayServiceApplicationTest {
 
         assertThat(store.loadAll(List.of(symbol, Instruments.all().get(5).symbol())))
                 .extracting(InstrumentPrice::symbol).containsExactly(symbol);
+    }
+
+    @Test
+    void priceSummaryListsEveryInstrumentInInstrumentOrder() {
+        int index = 6;
+        String symbol = Instruments.all().get(index).symbol();
+        board.apply(new InstrumentPrice(symbol, 4_321, 1, 900, 3, 4_320, 4_322, Instant.now()));
+
+        var response = assertThat(mvc.get().uri("/api/prices/summary")).hasStatusOk().bodyJson();
+        response.extractingPath("$.lastPriceCents.length()").isEqualTo(10_000);
+        response.extractingPath("$.lastPriceCents[" + index + "]").isEqualTo(4_321);
+        response.extractingPath("$.bestBidCents[" + index + "]").isEqualTo(4_320);
+        response.extractingPath("$.bestAskCents[" + index + "]").isEqualTo(4_322);
+        response.extractingPath("$.volume[" + index + "]").isEqualTo(900);
     }
 
     @Test

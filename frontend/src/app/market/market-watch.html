@@ -1,59 +1,81 @@
-<section aria-labelledby="market-watch-title">
-  <header class="heading">
-    <h2 id="market-watch-title">Market watch</h2>
+<section class="market" aria-labelledby="market-watch-title">
+  <div class="toolbar">
+    <h2 id="market-watch-title" class="title">Market watch</h2>
+
+    <div class="filters" role="search">
+      <label class="field">
+        <span class="visually-hidden">Search symbol or name</span>
+        <input
+          type="search"
+          placeholder="Search symbol or name"
+          autocomplete="off"
+          spellcheck="false"
+          [value]="store.search()"
+          (input)="onSearch($event)"
+        />
+      </label>
+      <label class="field">
+        <span class="visually-hidden">Sector</span>
+        <select [value]="store.sector() ?? ''" (change)="onSector($event)">
+          <option value="">All sectors</option>
+          @for (sector of store.sectors(); track sector) {
+            <option [value]="sector">{{ sector }}</option>
+          }
+        </select>
+      </label>
+    </div>
+
+    <p class="count" aria-live="polite">
+      {{ store.visible().length | number }} of {{ store.totalInstruments() | number }} instruments
+    </p>
+
     <p class="status" [attr.data-status]="store.connection()" role="status">
+      <span class="dot" aria-hidden="true"></span>
       @switch (store.connection()) {
         @case ('live') { Live }
         @case ('reconnecting') { Reconnecting… }
         @default { Connecting… }
       }
     </p>
-  </header>
+  </div>
 
   @if (store.error(); as error) {
     <p class="error" role="alert">{{ error }}</p>
   }
 
-  @if (store.totalInstruments() > store.rows().length) {
-    <p class="note">Showing the first {{ store.rows().length }} of {{ store.totalInstruments() | number }} instruments.</p>
-  }
+  <div
+    class="table"
+    role="table"
+    aria-labelledby="market-watch-title"
+    [attr.aria-rowcount]="store.visible().length + 1"
+    [style.--row-height.px]="rowHeight"
+  >
+    <div class="header" role="rowgroup">
+      <div class="market-row head" role="row" aria-rowindex="1">
+        @for (column of columns; track column.key) {
+          <span role="columnheader" class="cell" [class.num]="column.numeric" [attr.aria-sort]="ariaSort(column.key)">
+            <button type="button" class="sort" (click)="sort(column.key)">
+              {{ column.label }}
+              <span class="sort-mark" aria-hidden="true">
+                @if (store.sortKey() === column.key) {
+                  {{ store.sortDirection() === 'asc' ? '▴' : '▾' }}
+                }
+              </span>
+            </button>
+          </span>
+        }
+      </div>
+    </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th scope="col">Symbol</th>
-        <th scope="col">Name</th>
-        <th scope="col">Sector</th>
-        <th scope="col" class="num">Bid</th>
-        <th scope="col" class="num">Ask</th>
-        <th scope="col" class="num">Last</th>
-        <th scope="col" class="num">Last qty</th>
-        <th scope="col" class="num">Volume</th>
-        <th scope="col" class="num">As of</th>
-      </tr>
-    </thead>
-    <tbody>
-      @for (row of store.rows(); track row.symbol) {
-        <tr>
-          <th scope="row">{{ row.symbol }}</th>
-          <td>{{ row.name }}</td>
-          <td>{{ row.sector }}</td>
-          @if (row.price; as price) {
-            <td class="num">{{ price.bestBidCents ? (price.bestBidCents / 100 | number: '1.2-2') : '–' }}</td>
-            <td class="num">{{ price.bestAskCents ? (price.bestAskCents / 100 | number: '1.2-2') : '–' }}</td>
-            <td class="num">{{ price.lastPriceCents / 100 | number: '1.2-2' }}</td>
-            <td class="num">{{ price.lastQuantity | number }}</td>
-            <td class="num">{{ price.volume | number }}</td>
-            <td class="num"><time [attr.datetime]="price.asOf">{{ price.asOf | date: 'HH:mm:ss' }}</time></td>
-          } @else {
-            <td class="num" colspan="6">Waiting for prices…</td>
-          }
-        </tr>
-      } @empty {
-        <tr>
-          <td colspan="9">Loading instruments…</td>
-        </tr>
+    <cdk-virtual-scroll-viewport class="body" role="rowgroup" [itemSize]="rowHeight" minBufferPx="320" maxBufferPx="640">
+      <app-market-row
+        *cdkVirtualFor="let instrument of store.visible(); trackBy: trackSymbol; let i = index"
+        [instrument]="instrument"
+        [rowIndex]="i + 2"
+      />
+      @if (store.instruments().length > 0 && store.visible().length === 0) {
+        <p class="empty">No instruments match.</p>
       }
-    </tbody>
-  </table>
+    </cdk-virtual-scroll-viewport>
+  </div>
 </section>

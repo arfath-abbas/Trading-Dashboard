@@ -1,0 +1,8 @@
+<span role="rowheader" class="cell symbol">{{ instrument().symbol }}</span>
+<span role="cell" class="cell name" [title]="instrument().name">{{ instrument().name }}</span>
+<span role="cell" class="cell sector">{{ instrument().sector }}</span>
+<span role="cell" class="cell num">{{ bid() }}</span>
+<span role="cell" class="cell num">{{ ask() }}</span>
+<span role="cell" class="cell num last" [class]="flash()">{{ last() }}</span>
+<span role="cell" class="cell num change" [attr.data-direction]="changeDirection()">{{ changeText() }}</span>
+<span role="cell" class="cell num">{{ volume() }}</span>
