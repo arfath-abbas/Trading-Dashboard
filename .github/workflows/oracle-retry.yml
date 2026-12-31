@@ -1,0 +1,110 @@
+name: Oracle server retry
+
+# Tries to create the free Oracle ARM server (docs/SERVER_SETUP.md) every 10 minutes until Oracle has
+# capacity, then switches itself off. It does nothing until the four OCI_* secrets exist, and it
+# never runs for pull requests, so the secrets are not exposed to forks.
+#
+# Secrets (repository settings > Secrets and variables > Actions):
+#   OCI_TENANCY      tenancy OCID
+#   OCI_USER         user OCID
+#   OCI_FINGERPRINT  fingerprint of the API key
+#   OCI_KEY          the whole private key file (-----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----)
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write # only to switch this workflow off after it succeeded
+
+concurrency:
+  group: oracle-retry
+  cancel-in-progress: false
+
+jobs:
+  launch:
+    name: Create the Oracle ARM server
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+      OCI_USER: ${{ secrets.OCI_USER }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_KEY: ${{ secrets.OCI_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: 'True'
+    steps:
+      - name: Check that the Oracle secrets exist
+        id: check
+        run: |
+          if [ -z "$OCI_TENANCY" ] || [ -z "$OCI_USER" ] || [ -z "$OCI_FINGERPRINT" ] || [ -z "$OCI_KEY" ]; then
+            echo "The OCI_* secrets are not set yet, so there is nothing to do."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install and configure the Oracle command-line tool
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          pipx install oci-cli
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_KEY" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=$OCI_USER
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=$OCI_TENANCY
+          region=ap-hyderabad-1
+          key_file=$HOME/.oci/key.pem
+          EOF
+          sed -i 's/^ *//' ~/.oci/config
+          oci iam user get --user-id "$OCI_USER" --query 'data.name' --raw-output > /dev/null && echo "Oracle login works."
+
+      - name: Try to create the server
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          C="$OCI_TENANCY"
+          NAME=portfolio-server
+
+          EXISTING=$(oci compute instance list -c "$C" --display-name "$NAME" --output json \
+            | jq -r '.data[] | select(.["lifecycle-state"] | test("TERMINAT") | not) | .id' | head -n 1)
+          if [ -n "$EXISTING" ]; then
+            echo "Server already exists ($EXISTING). Switching this workflow off."
+            gh workflow disable oracle-retry.yml --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+
+          echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKjAChbmZtumYjJdVR6pxMBK2z/kHJy+8L0+mWHcV4+N arfath-oracle' > key.pub
+          AD=$(oci iam availability-domain list -c "$C" --query 'data[0].name' --raw-output)
+          VCN=$(oci network vcn list -c "$C" --display-name portfolio-vcn2 --query 'data[0].id' --raw-output)
+          SUBNET=$(oci network subnet list -c "$C" --vcn-id "$VCN" --output json \
+            | jq -r '.data[] | select(.["prohibit-public-ip-on-vnic"] | not) | .id' | head -n 1)
+          IMAGE=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version 26.04 \
+            --shape VM.Standard.A1.Flex --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
+          for v in "$AD" "$VCN" "$SUBNET" "$IMAGE"; do
+            if [ -z "$v" ] || [ "$v" = "null" ]; then echo "A needed value is missing (AD, VCN, subnet or image)."; exit 1; fi
+          done
+
+          for round in 1 2; do
+            for shape in '{"ocpus":2,"memoryInGBs":12}' '{"ocpus":1,"memoryInGBs":6}'; do
+              echo "Round $round, $shape"
+              if OUT=$(oci compute instance launch --availability-domain "$AD" --compartment-id "$C" \
+                  --shape VM.Standard.A1.Flex --shape-config "$shape" --display-name "$NAME" \
+                  --image-id "$IMAGE" --subnet-id "$SUBNET" --assign-public-ip true \
+                  --boot-volume-size-in-gbs 100 --ssh-authorized-keys-file key.pub 2>&1); then
+                echo "CREATED the server."
+                echo "$OUT" | grep -E '"id"|display-name|lifecycle-state' | head -5
+                gh workflow disable oracle-retry.yml --repo "$GITHUB_REPOSITORY"
+                exit 0
+              fi
+              if echo "$OUT" | grep -qiE 'out of host capacity|out of capacity|TooManyRequests|InternalError|timed out'; then
+                echo "  no capacity yet"
+              else
+                echo "  a different error, stopping:"; echo "$OUT" | head -20; exit 1
+              fi
+            done
+          done
+          echo "No capacity this time; the next scheduled run tries again."
