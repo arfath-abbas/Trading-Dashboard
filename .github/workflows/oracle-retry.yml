@@ -34,6 +34,7 @@ jobs:
       OCI_KEY: ${{ secrets.OCI_KEY }}
       GH_TOKEN: ${{ github.token }}
       OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: 'True'
+      SUPPRESS_LABEL_WARNING: 'True'
     steps:
       - name: Check that the Oracle secrets exist
         id: check
