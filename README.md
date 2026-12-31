@@ -2,8 +2,38 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 8. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. The Angular market watch shows all 10,000 instruments in a virtual-scrolling table with search, sector filter, sorting, flashing price changes and dark/light themes, and streams live prices only for the rows on screen. One click starts a demo account ($100,000 of play money, JWT-secured): place limit and market orders, which go through a pre-trade risk check and Kafka to the engine; fills, holdings and live profit/loss update over the WebSocket. API docs at `/swagger-ui.html` on the gateway. Each instrument has its own page with a live candlestick chart (TradingView Lightweight Charts) and the live order book. Bots include trend followers and react to random sector news. Unit, integration and end-to-end tests (with accessibility checks) run in CI; see the [performance report](docs/PERFORMANCE.md). Deployment, architecture diagram and demo come next.
+> **Status:** milestone 8. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. The Angular market watch shows all 10,000 instruments in a virtual-scrolling table with search, sector filter, sorting, flashing price changes and dark/light themes, and streams live prices only for the rows on screen. One click starts a demo account ($100,000 of play money, JWT-secured): place limit and market orders, which go through a pre-trade risk check and Kafka to the engine; fills, holdings and live profit/loss update over the WebSocket. API docs at `/swagger-ui.html` on the gateway. Each instrument has its own page with a live candlestick chart (TradingView Lightweight Charts) and the live order book. Bots include trend followers and react to random sector news. Unit, integration and end-to-end tests (with accessibility checks) run in CI; see the [performance report](docs/PERFORMANCE.md). Deployment files and the server guide are ready; the live server and a demo GIF come next.
 
+![Demo: live market watch sorted by volume, a demo account, a market order that fills, a limit order that is cancelled, the instrument page with chart and order book, and the light theme](docs/demo.gif)
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["Angular app<br/>virtual table, charts, order ticket"]
+    end
+    subgraph Backend
+        GW["gateway-service<br/>login (JWT), risk check, REST, WebSocket"]
+        EN["engine-service<br/>10,000 order books, bots<br/>sharded, one writer thread per shard"]
+        K[("Kafka<br/>orders, order-events<br/>trades, prices, depth")]
+        R[("Redis<br/>latest prices")]
+        P[("Postgres<br/>accounts, orders,<br/>trades, candles")]
+    end
+    UI -- "REST: place / cancel orders" --> GW
+    GW <-- "WebSocket: prices, depth, own orders (100 ms batches)" --> UI
+    GW -- orders --> K
+    K -- orders --> EN
+    EN -- "order events, trades,<br/>conflated prices, depth" --> K
+    K --> GW
+    GW --> R
+    GW --> P
+```
+
+- Bots (market makers, takers, trend followers, sector news) place orders inside the engine; every price on screen comes from a real trade.
+- The engine splits the 10,000 instruments over a few threads. Each thread owns its order books alone, so matching needs no locks.
+- The browser subscribes only to the rows on screen. The gateway sends one batch every 100 ms with the latest price of each changed row.
+- Orders are checked and their cash or shares set aside in Postgres before they go to Kafka, so a user can't spend money twice.
 ## Measured so far
 
 On a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25):
@@ -103,3 +133,7 @@ CI runs all three on every push and pull request (`.github/workflows/ci.yml`); t
 - **Backend:** container images for amd64 and arm64 (`backend/Dockerfile`), published to GitHub Container Registry by CI on every green push to `main`, and run on a free Oracle Cloud ARM server behind Caddy (free HTTPS) with a free DuckDNS name.
 
 Step by step: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).
+
+## License
+
+[MIT](LICENSE)
