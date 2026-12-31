@@ -134,6 +134,8 @@ CI runs all three on every push and pull request (`.github/workflows/ci.yml`); t
 
 Step by step: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).
 
+If the backend server is down, the Vercel site says so and shows the recording above instead of an empty table.
+
 ## License
 
 [MIT](LICENSE)

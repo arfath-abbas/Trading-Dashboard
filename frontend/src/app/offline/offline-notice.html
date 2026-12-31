@@ -1,0 +1,24 @@
+@if (store.error()) {
+  <section class="notice" role="status" aria-labelledby="offline-title">
+    <div class="text">
+      <h2 id="offline-title">The live exchange is offline right now</h2>
+      <p>
+        This demo runs on a free server, and it can't be reached at the moment. The recording shows what the app does:
+        10,000 instruments updating live, a demo account, orders that match, and a chart with the order book.
+      </p>
+      <p class="actions">
+        <button type="button" class="primary" (click)="retry()">Try again</button>
+        <a [href]="runItYourself" target="_blank" rel="noopener">Run it yourself in two minutes</a>
+        <a [href]="repository" target="_blank" rel="noopener">Source code</a>
+      </p>
+    </div>
+    <img
+      class="demo"
+      src="demo.gif"
+      loading="lazy"
+      width="1080"
+      height="608"
+      alt="Recording of the app: the live market watch sorted by volume, a demo account, a market order that fills, a limit order that is cancelled, the instrument page with chart and order book, then the light theme."
+    />
+  </section>
+}
