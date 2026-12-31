@@ -3,7 +3,9 @@
     {{ instrument().symbol }}
   </button>
 </span>
-<span role="cell" class="cell name" [title]="instrument().name">{{ instrument().name }}</span>
+<span role="cell" class="cell name" [title]="instrument().name">
+  <a class="name-link" [routerLink]="['/instrument', instrument().symbol]">{{ instrument().name }}</a>
+</span>
 <span role="cell" class="cell sector">{{ instrument().sector }}</span>
 <span role="cell" class="cell num">{{ bid() }}</span>
 <span role="cell" class="cell num">{{ ask() }}</span>

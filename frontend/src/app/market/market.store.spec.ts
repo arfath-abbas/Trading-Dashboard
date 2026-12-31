@@ -1,5 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { computed } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { PriceSummary } from './market.models';
 import { FRAME_SCHEDULER, MarketStore, MAX_WATCHED_SYMBOLS, nextRowState } from './market.store';
@@ -71,6 +72,15 @@ describe('MarketStore', () => {
     http.expectOne('/api/instruments').flush(INSTRUMENTS);
     http.expectOne('/api/prices/summary').flush(prices);
   }
+
+  it('a row asked for before the instruments load still updates once they do', () => {
+    const early = TestBed.runInInjectionContext(() => computed(() => store.rowFor('NOVA')()?.lastPriceCents ?? null));
+    expect(early()).toBeNull();
+
+    start();
+
+    expect(early()).toBe(10_000);
+  });
 
   it('loads instruments and fills every row from the price summary', () => {
     start();

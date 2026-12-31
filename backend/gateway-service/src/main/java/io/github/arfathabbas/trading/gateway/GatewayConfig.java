@@ -3,6 +3,8 @@ package io.github.arfathabbas.trading.gateway;
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.gateway.history.TradeHistoryRepository;
+import io.github.arfathabbas.trading.gateway.prices.DepthBatchListener;
+import io.github.arfathabbas.trading.gateway.prices.DepthBoard;
 import io.github.arfathabbas.trading.gateway.history.TradeHistoryWriter;
 import io.github.arfathabbas.trading.gateway.prices.PriceBatchListener;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
@@ -53,14 +55,24 @@ class GatewayConfig {
     }
 
     @Bean
-    PriceStreamHandler priceStreamHandler(PriceBoard board, JsonMapper json, GuestTokens tokens,
-            GatewayProperties properties) {
-        return new PriceStreamHandler(board, json, tokens, Instruments.all(), properties.maxSubscribedSymbols());
+    DepthBoard depthBoard() {
+        return new DepthBoard();
     }
 
     @Bean
-    PriceBroadcaster priceBroadcaster(PriceBoard board, RedisPriceStore store, PriceStreamHandler stream) {
-        return new PriceBroadcaster(board, store, stream);
+    DepthBatchListener depthBatchListener(DepthBoard board, JsonMapper json) {
+        return new DepthBatchListener(board, json);
+    }
+
+    @Bean
+    PriceStreamHandler priceStreamHandler(PriceBoard board, DepthBoard depth, JsonMapper json, GuestTokens tokens,
+            GatewayProperties properties) {
+        return new PriceStreamHandler(board, depth, json, tokens, Instruments.all(), properties.maxSubscribedSymbols());
+    }
+
+    @Bean
+    PriceBroadcaster priceBroadcaster(PriceBoard board, DepthBoard depth, RedisPriceStore store, PriceStreamHandler stream) {
+        return new PriceBroadcaster(board, depth, store, stream);
     }
 
     /**

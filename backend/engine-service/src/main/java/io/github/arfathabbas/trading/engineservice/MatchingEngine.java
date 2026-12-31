@@ -1,5 +1,6 @@
 package io.github.arfathabbas.trading.engineservice;
 
+import io.github.arfathabbas.trading.contracts.BookDepth;
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.contracts.TradeEvent;
@@ -9,13 +10,16 @@ import io.github.arfathabbas.trading.engine.Trade;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Holds the order books for a group of instruments, gives orders their ids, publishes every trade
- * and keeps the latest prices for the conflated price feed.
+ * and keeps the latest prices and changed books for the conflated price and depth feeds.
  *
  * <p>Not thread-safe on purpose: each instance belongs to exactly one {@link EngineShard} thread
  * (single writer), so no locks are needed. Order ids start at {@code firstOrderId} and go up by
@@ -24,6 +28,8 @@ import java.util.Map;
 public class MatchingEngine {
 
     private final Map<String, OrderBook> books = new HashMap<>();
+    /** Books changed since the last {@link #drainDepth}, in order of first change. */
+    private final Set<String> changedBooks = new LinkedHashSet<>();
     /** Trades made during the current call; every book reports into it. */
     private final List<Trade> pendingTrades = new ArrayList<>();
     private final PriceTracker prices;
@@ -82,8 +88,31 @@ public class MatchingEngine {
         boolean cancelled = book.cancel(orderId);
         if (cancelled) {
             prices.onBestPrices(symbol, book.bestBidCents(), book.bestAskCents());
+            changedBooks.add(symbol);
         }
         return cancelled;
+    }
+
+    /**
+     * Tops of the books that changed since the last call (or all books, if {@code all}), and forgets
+     * the changes (#40).
+     */
+    public List<BookDepth> drainDepth(boolean all) {
+        Instant now = clock.instant();
+        Collection<String> symbols = all ? books.keySet() : changedBooks;
+        List<BookDepth> depth = new ArrayList<>(symbols.size());
+        for (String symbol : symbols) {
+            OrderBook book = books.get(symbol);
+            depth.add(new BookDepth(symbol, levels(book, Side.BUY), levels(book, Side.SELL), now));
+        }
+        changedBooks.clear();
+        return depth;
+    }
+
+    private static List<BookDepth.Level> levels(OrderBook book, Side side) {
+        return book.topLevels(side, BookDepth.LEVELS).stream()
+                .map(l -> new BookDepth.Level(l.priceCents(), l.quantity(), l.orders()))
+                .toList();
     }
 
     /** A fresh order id, for callers that must know the id before the order trades. */
@@ -133,6 +162,7 @@ public class MatchingEngine {
     private List<TradeEvent> afterChange(OrderBook book) {
         String symbol = book.symbol();
         prices.onBestPrices(symbol, book.bestBidCents(), book.bestAskCents());
+        changedBooks.add(symbol);
         if (pendingTrades.isEmpty()) {
             return List.of();
         }

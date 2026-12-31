@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Observable, Subject, defer, filter, repeat, retry, share, timeout, timer } from 'rxjs';
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 import { UserMessage } from '../trading/trading.models';
-import { PricesMessage, ServerMessage, SubscribeMessage } from './market.models';
+import { DepthMessage, PricesMessage, ServerMessage, SubscribeMessage } from './market.models';
 
 /** Waits 1 s, 2 s, 4 s ... up to 30 s between reconnect attempts. */
 export function reconnectDelayMs(attempt: number): number {
@@ -20,8 +20,13 @@ interface AuthMessage {
   token: string;
 }
 
-type Incoming = ServerMessage | UserMessage;
-type Outgoing = SubscribeMessage | AuthMessage;
+interface DepthRequest {
+  type: 'depth';
+  symbol: string | null;
+}
+
+type Incoming = ServerMessage | UserMessage | DepthMessage;
+type Outgoing = SubscribeMessage | AuthMessage | DepthRequest;
 
 /**
  * The one WebSocket to the gateway (/ws/prices on the same host; the dev server proxies it).
@@ -39,6 +44,7 @@ export class PriceStreamService {
   private open = false;
   private symbols: string[] = [];
   private token: string | null = null;
+  private depthSymbol: string | null = null;
 
   /** Open/closed events for the current connection. */
   readonly connectionEvents: Observable<StreamEvent> = this.events.asObservable();
@@ -53,6 +59,9 @@ export class PriceStreamService {
           socket.next({ type: 'subscribe', symbols: this.symbols });
           if (this.token) {
             socket.next({ type: 'auth', token: this.token });
+          }
+          if (this.depthSymbol) {
+            socket.next({ type: 'depth', symbol: this.depthSymbol });
           }
         },
       },
@@ -97,6 +106,19 @@ export class PriceStreamService {
         this.socket.complete();
       }
     }
+  }
+
+  /** Follows one instrument's order book (null stops). Re-sent after each reconnect. */
+  followDepth(symbol: string | null): void {
+    this.depthSymbol = symbol;
+    if (this.socket && this.open) {
+      this.socket.next({ type: 'depth', symbol });
+    }
+  }
+
+  /** Snapshots of the followed order book: one straight away, then on every change. */
+  depthMessages(): Observable<DepthMessage> {
+    return this.messages.pipe(filter((m): m is DepthMessage => m.type === 'depth'));
   }
 
   /** Price messages, while subscribed. Opens the connection if needed. */

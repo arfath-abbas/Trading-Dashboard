@@ -1,0 +1,43 @@
+<section class="card book" aria-labelledby="book-title">
+  <h3 id="book-title">Order book</h3>
+  @if (depth() === null) {
+    <p class="empty">Waiting for the order book…</p>
+  } @else {
+    <table class="mini">
+      <caption class="visually-hidden">Best prices waiting to sell (top) and to buy (bottom)</caption>
+      <thead>
+        <tr>
+          <th scope="col">Side</th>
+          <th scope="col" class="num">Price</th>
+          <th scope="col" class="num">Shares</th>
+          <th scope="col" class="num">Orders</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (level of asks(); track level.price) {
+          <tr class="level" data-side="sell" [style.--fill.%]="level.fill">
+            <td class="side" data-side="sell">Sell</td>
+            <td class="num">{{ level.price }}</td>
+            <td class="num">{{ level.quantity }}</td>
+            <td class="num">{{ level.orders }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="4" class="empty">No sellers</td></tr>
+        }
+        <tr class="spread">
+          <td colspan="4">Spread {{ spread() }}</td>
+        </tr>
+        @for (level of bids(); track level.price) {
+          <tr class="level" data-side="buy" [style.--fill.%]="level.fill">
+            <td class="side" data-side="buy">Buy</td>
+            <td class="num">{{ level.price }}</td>
+            <td class="num">{{ level.quantity }}</td>
+            <td class="num">{{ level.orders }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="4" class="empty">No buyers</td></tr>
+        }
+      </tbody>
+    </table>
+  }
+</section>

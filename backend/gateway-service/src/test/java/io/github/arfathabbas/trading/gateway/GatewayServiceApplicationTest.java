@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import io.github.arfathabbas.trading.contracts.BookDepth;
+import io.github.arfathabbas.trading.contracts.DepthBatch;
 import io.github.arfathabbas.trading.contracts.InstrumentPrice;
 import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.contracts.PriceBatch;
@@ -198,6 +200,47 @@ class GatewayServiceApplicationTest extends IntegrationTest {
         response.extractingPath("$.bestBidCents[" + index + "]").isEqualTo(4_320);
         response.extractingPath("$.bestAskCents[" + index + "]").isEqualTo(4_322);
         response.extractingPath("$.volume[" + index + "]").isEqualTo(900);
+    }
+
+    @Test
+    void followedOrderBookIsSentAndUpdated() throws Exception {
+        String symbol = Instruments.all().get(20).symbol();
+        RecordingClient client = connect("http://localhost:4200");
+        client.send("{\"type\":\"depth\",\"symbol\":\"" + symbol + "\"}");
+        JsonNode first = client.nextMessageOfType("depth");
+        assertThat(first.get("symbol").asString()).isEqualTo(symbol);
+
+        BookDepth book = new BookDepth(symbol, List.of(new BookDepth.Level(990, 30, 2)),
+                List.of(new BookDepth.Level(1_010, 12, 1)), Instant.now());
+        JsonNode update = await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(500)).until(() -> {
+            send(Topics.DEPTH, "shard-0", new DepthBatch(0, 1, false, List.of(book)));
+            JsonNode message = client.pollMessageOfType("depth", 400);
+            return message != null && !message.get("depth").isNull() ? message : null;
+        }, java.util.Objects::nonNull);
+
+        assertThat(update.get("depth").get("bids").get(0).get("quantity").asLong()).isEqualTo(30);
+        assertThat(update.get("depth").get("asks").get(0).get("priceCents").asLong()).isEqualTo(1_010);
+        client.session.close();
+    }
+
+    @Test
+    void candlesAreServedOldestFirstForTheRequestedWindow() throws Exception {
+        String symbol = Instruments.all().get(21).symbol();
+        Instant minute = Instant.now().minus(Duration.ofMinutes(3)).truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        send(Topics.TRADES, symbol, new TradeEvent(symbol, 9, 1, 500, 2, minute.plusSeconds(5)));
+        send(Topics.TRADES, symbol, new TradeEvent(symbol, 9, 2, 520, 3, minute.plusSeconds(65)));
+        await().atMost(Duration.ofSeconds(30)).until(() ->
+                jdbc.queryForObject("SELECT count(*) FROM candles_1m WHERE symbol = ?", Long.class, symbol) == 2);
+
+        var candles = assertThat(mvc.get().uri("/api/candles/" + symbol + "?minutes=10")).hasStatusOk().bodyJson();
+        candles.extractingPath("$.length()").isEqualTo(2);
+        candles.extractingPath("$[0].time").asNumber()
+                .satisfies(time -> assertThat(time.longValue()).isEqualTo(minute.getEpochSecond()));
+        candles.extractingPath("$[1].closeCents").isEqualTo(520);
+
+        assertThat(mvc.get().uri("/api/candles/" + symbol + "?minutes=1")).hasStatusOk().bodyJson()
+                .extractingPath("$.length()").isEqualTo(0);
+        assertThat(mvc.get().uri("/api/candles/not-valid")).hasStatus(org.springframework.http.HttpStatus.BAD_REQUEST);
     }
 
     @Test

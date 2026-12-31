@@ -1,7 +1,9 @@
 package io.github.arfathabbas.trading.engine;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
@@ -151,6 +153,18 @@ public final class OrderBook {
     public long remainingQuantity(long orderId) {
         RestingOrder order = orders.get(orderId);
         return order == null ? 0 : order.remaining;
+    }
+
+    /** The best {@code max} prices on one side (highest buys / lowest sells first). */
+    public List<DepthLevel> topLevels(Side side, int max) {
+        List<DepthLevel> levels = new ArrayList<>(Math.min(max, depth(side)));
+        for (PriceLevel level : sideOf(side).values()) {
+            if (levels.size() == max) {
+                break;
+            }
+            levels.add(new DepthLevel(level.priceCents, level.totalQuantity, level.orderCount));
+        }
+        return levels;
     }
 
     /** Number of distinct prices with waiting orders on one side. */

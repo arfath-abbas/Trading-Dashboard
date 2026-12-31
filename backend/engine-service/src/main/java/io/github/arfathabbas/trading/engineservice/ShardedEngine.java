@@ -20,7 +20,8 @@ import org.springframework.context.SmartLifecycle;
  * Splits the instruments across {@code engine.shards} single-threaded {@link EngineShard}s and runs
  * them (#33). Instrument {@code i} goes to shard {@code i % shards}, so busy and quiet instruments
  * spread evenly. Each shard hands out order ids {@code shard + 1, shard + 1 + shards, ...}, so ids
- * never clash between shards. Users' commands are routed to the shard that owns the instrument.
+ * never clash between shards. Users' commands are routed to the shard that owns the instrument;
+ * news goes to every shard.
  *
  * <p>Which instruments are busy is chosen once from the bot seed (#16). The engine's start time is
  * its run id, stamped on every trade so trade ids from different runs never clash, and announced
@@ -42,16 +43,14 @@ public class ShardedEngine implements SmartLifecycle {
     private final long runId;
     private volatile boolean running;
 
-    public ShardedEngine(List<Instrument> instruments, EngineProperties properties, TradePublisher publisher,
-            PricePublisher pricePublisher, OrderEventPublisher orderEvents, Clock clock) {
-        this.orderEvents = orderEvents;
+    public ShardedEngine(List<Instrument> instruments, EngineProperties properties, EnginePublishers publishers,
+            Clock clock) {
+        this.orderEvents = publishers.orderEvents();
         this.clock = clock;
         this.runId = clock.millis();
         int shardCount = properties.shards();
         EngineProperties.Bots bots = properties.bots();
         double[] weights = activityWeights(instruments.size(), bots);
-        long flushNanos = properties.prices().flushInterval().toNanos();
-        long fullRefreshNanos = properties.prices().fullRefreshInterval().toNanos();
 
         for (int s = 0; s < shardCount; s++) {
             List<Instrument> mine = new ArrayList<>();
@@ -64,17 +63,17 @@ public class ShardedEngine implements SmartLifecycle {
             EngineShard[] holder = new EngineShard[1];
             TradePublisher counting = trade -> {
                 holder[0].countTrade();
-                publisher.publish(trade);
+                publishers.trades().publish(trade);
             };
             MatchingEngine engine = new MatchingEngine(mine, counting, clock, s + 1, shardCount, runId);
             MarketBots shardBots = bots.enabled()
                     ? new MarketBots(engine, mine, myWeights.stream().mapToDouble(Double::doubleValue).toArray(),
-                            new SplittableRandom(bots.seed() + s))
+                            new SplittableRandom(bots.seed() + s), bots.trendShare(), bots.priceImpactBps())
                     : null;
             UserOrders userOrders = new UserOrders(engine, orderEvents::publish);
             RateLimiter limiter = new RateLimiter(bots.ordersPerSecond() / (double) shardCount);
-            holder[0] = new EngineShard(s, engine, shardBots, userOrders, limiter, pricePublisher, flushNanos,
-                    fullRefreshNanos);
+            holder[0] = new EngineShard(s, engine, shardBots, userOrders, limiter, publishers,
+                    properties.prices(), properties.depth());
             shards.add(holder[0]);
             mine.forEach(instrument -> shardBySymbol.put(instrument.symbol(), holder[0]));
         }
@@ -104,6 +103,12 @@ public class ShardedEngine implements SmartLifecycle {
             return;
         }
         shard.submit(command);
+    }
+
+    /** Sector news for every shard (each moves its own instruments in that sector); any thread may call this. */
+    public void announce(String sector, double move) {
+        EngineShard.News news = new EngineShard.News(sector, move);
+        shards.forEach(shard -> shard.announce(news));
     }
 
     @Override

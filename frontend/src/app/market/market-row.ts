@@ -1,4 +1,5 @@
 import { Component, computed, inject, input, linkedSignal, untracked } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { changeFraction, direction, formatChange, formatCount, formatPrice } from './format';
 import { Instrument } from './market.models';
 import { TradingStore } from '../trading/trading.store';
@@ -14,6 +15,7 @@ import { MarketStore } from './market.store';
  */
 @Component({
   selector: 'app-market-row',
+  imports: [RouterLink],
   templateUrl: './market-row.html',
   host: {
     role: 'row',

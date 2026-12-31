@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { MarketWatch } from './market-watch';
 import { FRAME_SCHEDULER } from './market.store';
 import { PriceStreamService } from './price-stream.service';
@@ -20,6 +21,7 @@ describe('MarketWatch', () => {
       imports: [MarketWatch],
       providers: [
         provideHttpClient(),
+        provideRouter([]),
         provideHttpClientTesting(),
         { provide: PriceStreamService, useValue: stream },
         { provide: FRAME_SCHEDULER, useValue: new ManualFrames().schedule },

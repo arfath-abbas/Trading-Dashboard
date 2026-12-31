@@ -9,9 +9,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param shards  number of engine threads; instruments are split evenly between them
  * @param bots    bot settings
  * @param prices  conflated price feed settings
+ * @param depth   order book feed settings
  */
 @ConfigurationProperties("engine")
-public record EngineProperties(int shards, Bots bots, Prices prices) {
+public record EngineProperties(int shards, Bots bots, Feed prices, Feed depth) {
 
     public EngineProperties {
         if (shards < 1) {
@@ -26,14 +27,19 @@ public record EngineProperties(int shards, Bots bots, Prices prices) {
      * @param seed             random seed, so a run's orders can be repeated
      * @param busyInstruments  how many instruments get most of the activity
      * @param busyWeight       how many times more often a busy instrument is picked than a quiet one
+     * @param trendShare       share of taker orders sent by trend followers (they trade with the recent move)
+     * @param priceImpactBps   how far each taker order moves the market makers' fair price, in basis points
+     * @param newsInterval     average time between sector news events; zero turns news off
+     * @param newsMaxMove      largest price move a news event causes, as a fraction (0.03 = 3%)
      */
-    public record Bots(boolean enabled, int ordersPerSecond, long seed, int busyInstruments, int busyWeight) {
+    public record Bots(boolean enabled, int ordersPerSecond, long seed, int busyInstruments, int busyWeight,
+            double trendShare, double priceImpactBps, Duration newsInterval, double newsMaxMove) {
     }
 
     /**
-     * @param flushInterval        how often each shard publishes the prices that changed
-     * @param fullRefreshInterval  how often each shard publishes all its prices, changed or not
+     * @param flushInterval        how often each shard publishes what changed
+     * @param fullRefreshInterval  how often each shard publishes everything, changed or not
      */
-    public record Prices(Duration flushInterval, Duration fullRefreshInterval) {
+    public record Feed(Duration flushInterval, Duration fullRefreshInterval) {
     }
 }

@@ -11,9 +11,13 @@ import java.util.random.RandomGenerator;
  * <ul>
  *   <li>A <b>market maker</b> per instrument keeps buy and sell offers on both sides of its idea of
  *       the fair price, at {@link #LEVELS} prices each. Every time it requotes, the fair price takes
- *       a small random step, so prices drift up and down over time.</li>
- *   <li><b>Takers</b> send small market orders that trade against the makers' offers. Every trade in
- *       the market comes from a taker hitting a maker.</li>
+ *       a small random step.</li>
+ *   <li><b>Takers</b> send small market orders that trade against the makers' offers. Each taker
+ *       order nudges the maker's fair price its way (price impact): buying pushes it up.</li>
+ *   <li><b>Trend followers</b> are takers that trade with the recent move instead of at random,
+ *       so moves tend to run for a while before reversing.</li>
+ *   <li><b>Sector news</b> ({@link #applyNews}) moves the fair price of every instrument in a
+ *       sector at once; their makers requote straight away.</li>
  * </ul>
  * Each step picks one instrument, busy ones far more often than quiet ones, and does either a
  * taker order or a maker requote. Not thread-safe: runs on its shard's thread.
@@ -29,36 +33,56 @@ final class MarketBots {
     static final long MIN_MAKER_SIZE = 50;
     static final long MAX_MAKER_SIZE = 300;
     static final long MAX_TAKER_SIZE = 100;
+    /** How quickly the remembered trend follows new moves (weight of the latest move). */
+    static final double TREND_WEIGHT = 0.2;
 
     private final MatchingEngine engine;
     private final String[] symbols;
+    private final String[] sectors;
     private final double[] fairCents;
+    /** Recent direction of the fair price per instrument: a moving average of its log steps. */
+    private final double[] trend;
     /** Each maker's waiting order ids: buys at even positions, sells at odd; 0 = none. */
     private final long[][] quoteIds;
     private final double[] cumulativeWeight;
     private final RandomGenerator random;
+    private final double trendShare;
+    private final double impact;
 
     /**
-     * @param weights how often each instrument is picked, relative to the others (same order as instruments)
+     * @param weights         how often each instrument is picked, relative to the others (same order as instruments)
+     * @param trendShare      share of taker orders sent by trend followers
+     * @param priceImpactBps  fair-price move per taker order, in basis points
      */
-    MarketBots(MatchingEngine engine, List<Instrument> instruments, double[] weights, RandomGenerator random) {
+    MarketBots(MatchingEngine engine, List<Instrument> instruments, double[] weights, RandomGenerator random,
+            double trendShare, double priceImpactBps) {
         if (weights.length != instruments.size()) {
             throw new IllegalArgumentException("one weight per instrument expected");
         }
         this.engine = engine;
         this.random = random;
+        this.trendShare = trendShare;
+        this.impact = priceImpactBps / 10_000;
         int n = instruments.size();
         symbols = new String[n];
+        sectors = new String[n];
         fairCents = new double[n];
+        trend = new double[n];
         quoteIds = new long[n][2 * LEVELS];
         cumulativeWeight = new double[n];
         double total = 0;
         for (int i = 0; i < n; i++) {
             symbols[i] = instruments.get(i).symbol();
+            sectors[i] = instruments.get(i).sector();
             fairCents[i] = instruments.get(i).startPriceCents();
             total += weights[i];
             cumulativeWeight[i] = total;
         }
+    }
+
+    /** Bots without trend followers or price impact (the milestone 3 behaviour). */
+    MarketBots(MatchingEngine engine, List<Instrument> instruments, double[] weights, RandomGenerator random) {
+        this(engine, instruments, weights, random, 0, 0);
     }
 
     /** Places every maker's first offers so all books have prices. Returns the orders sent. */
@@ -79,13 +103,43 @@ final class MarketBots {
         return random.nextDouble() < TAKER_SHARE ? take(i) : requote(i, true);
     }
 
+    /**
+     * News for a sector: every instrument in it moves by {@code move} (0.02 = +2%) and its maker
+     * requotes at once. Returns the orders sent.
+     */
+    int applyNews(String sector, double move) {
+        int sent = 0;
+        for (int i = 0; i < symbols.length; i++) {
+            if (sectors[i].equals(sector)) {
+                moveFair(i, Math.log1p(move));
+                sent += requote(i, false);
+            }
+        }
+        return sent;
+    }
+
+    double fairCents(String symbol) {
+        for (int i = 0; i < symbols.length; i++) {
+            if (symbols[i].equals(symbol)) {
+                return fairCents[i];
+            }
+        }
+        throw new IllegalArgumentException("unknown symbol: " + symbol);
+    }
+
     private int take(int i) {
-        Side side = random.nextBoolean() ? Side.BUY : Side.SELL;
+        boolean followTrend = random.nextDouble() < trendShare && trend[i] != 0;
+        Side side = followTrend
+                ? (trend[i] > 0 ? Side.BUY : Side.SELL)
+                : (random.nextBoolean() ? Side.BUY : Side.SELL);
         engine.submitMarket(symbols[i], side, 1 + random.nextLong(MAX_TAKER_SIZE));
+        if (impact > 0) {
+            moveFair(i, side == Side.BUY ? impact : -impact);
+        }
         return 1;
     }
 
-    private int requote(int i, boolean moveFairPrice) {
+    private int requote(int i, boolean randomStep) {
         int sent = 0;
         long[] ids = quoteIds[i];
         for (int k = 0; k < ids.length; k++) {
@@ -96,8 +150,8 @@ final class MarketBots {
             }
         }
 
-        if (moveFairPrice) {
-            fairCents[i] = Math.max(1, fairCents[i] * Math.exp(random.nextGaussian() * FAIR_STEP));
+        if (randomStep) {
+            moveFair(i, random.nextGaussian() * FAIR_STEP);
         }
         double fair = fairCents[i];
         double half = Math.max(1, fair * HALF_SPREAD);
@@ -113,6 +167,12 @@ final class MarketBots {
             sent++;
         }
         return sent;
+    }
+
+    /** Moves the fair price by a log step and remembers the direction for trend followers. */
+    private void moveFair(int i, double logStep) {
+        fairCents[i] = Math.max(1, fairCents[i] * Math.exp(logStep));
+        trend[i] = (1 - TREND_WEIGHT) * trend[i] + TREND_WEIGHT * logStep;
     }
 
     private long makerSize() {

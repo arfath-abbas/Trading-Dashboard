@@ -52,6 +52,38 @@ export interface HeartbeatMessage {
 
 export type ServerMessage = PricesMessage | HeartbeatMessage;
 
+/** One price in the order book: everything waiting at it. */
+export interface BookLevel {
+  priceCents: number;
+  quantity: number;
+  orders: number;
+}
+
+/** Top of one order book: best 5 prices each side (bids highest first, asks lowest first). */
+export interface BookDepth {
+  symbol: string;
+  bids: BookLevel[];
+  asks: BookLevel[];
+  asOf: string;
+}
+
+/** Server to browser: the followed order book (depth is null until the engine has sent it). */
+export interface DepthMessage {
+  type: 'depth';
+  symbol: string;
+  depth: BookDepth | null;
+}
+
+/** GET /api/candles/{symbol}: one candle per minute that had trades; time = minute start in epoch seconds. */
+export interface Candle {
+  time: number;
+  openCents: number;
+  highCents: number;
+  lowCents: number;
+  closeCents: number;
+  volume: number;
+}
+
 export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting';
 
 /** Which way the last price moved on its latest change; drives the cell flash. */

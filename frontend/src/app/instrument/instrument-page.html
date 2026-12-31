@@ -1,0 +1,41 @@
+<div class="layout">
+  <div class="main">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a routerLink="/">Market watch</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">{{ symbol() }}</span>
+    </nav>
+
+    <header class="quote" aria-labelledby="instrument-title">
+      <div class="identity">
+        <h2 id="instrument-title"><span class="code">{{ symbol() }}</span> {{ instrument()?.name }}</h2>
+        <p class="sector">{{ instrument()?.sector }}</p>
+      </div>
+      <dl class="figures">
+        <div><dt>Last</dt><dd class="big">{{ last() }}</dd></div>
+        <div><dt>Change</dt><dd class="change" [attr.data-direction]="changeDirection()">{{ changeText() }}</dd></div>
+        <div><dt>Bid</dt><dd>{{ bid() }}</dd></div>
+        <div><dt>Ask</dt><dd>{{ ask() }}</dd></div>
+        <div><dt>Volume</dt><dd>{{ volume() }}</dd></div>
+      </dl>
+    </header>
+
+    @if (market.instruments().length > 0 && !instrument()) {
+      <p class="error" role="alert">There is no instrument {{ symbol() }}.</p>
+    }
+
+    <div class="panels">
+      <section class="card chart-card" aria-labelledby="chart-title">
+        <h3 id="chart-title">Price, 1-minute candles</h3>
+        @if (candlesLoaded() && candles().length === 0) {
+          <p class="empty">No trades in the last 4 hours yet; candles appear as it trades.</p>
+        }
+        <app-price-chart class="chart" [candles]="candles()" [label]="'Candlestick chart of ' + symbol() + ', one candle per minute'" />
+      </section>
+
+      <app-order-book class="book" [depth]="depth()" />
+    </div>
+  </div>
+
+  <app-trading-panel class="trading-column" />
+</div>

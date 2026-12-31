@@ -9,6 +9,9 @@ public final class Topics {
     /** Batches of changed prices ({@link PriceBatch}), keyed by shard. Read for live prices (#34). */
     public static final String PRICES = "prices";
 
+    /** Tops of order books that changed ({@link DepthBatch}), keyed by shard (#40). */
+    public static final String DEPTH = "depth";
+
     /** Users' orders and cancels ({@link OrderCommand}), gateway to engine, keyed by symbol (#37). */
     public static final String ORDERS = "orders";
 

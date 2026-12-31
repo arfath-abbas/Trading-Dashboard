@@ -13,8 +13,9 @@ Update this file after every decision.
 - **Milestone 4 (conflated price feed, trade history in Postgres, heartbeat): built and verified locally** on 31 Dec 2026: 75 backend tests and 11 Angular tests pass; demo and stress runs measured.
 - **Milestone 5 (market watch UI): built and verified locally** on 31 Dec 2026: 32 Angular tests and 14 gateway tests pass; checked in a real browser (headless Edge via playwright-core, outside the repo) in both themes.
 - **Milestone 6 (guest login, orders, risk check, holdings with live P&L): built and verified locally** on 31 Dec 2026 (see milestone 6 notes).
-- Milestones 0–4 are committed and pushed by the owner (last: `aee3a29`). Milestones 5 and 6 are not yet committed (check `git log` before assuming).
-- Next: milestone 7 (instrument detail page: candlestick chart from `candles_1m` + live order book view; bot personalities: trend followers, sector news).
+- **Milestone 7 (instrument page with live chart and order book, bot personalities): built and verified locally** on 31 Dec 2026 (see milestone 7 notes).
+- Milestones 0–5 are committed and pushed by the owner (last: `c3a8762`). Milestones 6 and 7 are not yet committed (check `git log` before assuming).
+- Next: milestone 8 (quality: Playwright e2e, 80%+ JaCoCo, accessibility pass, Lighthouse, performance report).
 
 ## About the owner
 
@@ -85,6 +86,8 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 37 | User orders reach the engine **through Kafka** (owner's choice A): gateway → topic `orders` (key = symbol) → engine routes to the owning shard's queue; engine → topic `order-events` (key = account) with ACCEPTED / FILL / CANCELLED / REJECTED, plus ENGINE_STARTED (run id) on every engine start → gateway → browser over the WebSocket. The engine stays private; orders sent while it is down are carried out when it returns | How exchanges sequence orders; decoupled; nothing lost on an engine restart |
 | 38 | **Pre-trade risk check in the gateway** (owner's choice A): accounts, cash and shares in Postgres; placing an order sets aside ("reserves") the cash (buy: price × qty) or shares (sell) with one conditional UPDATE, inside the same transaction that stores the order and sends it to Kafka; fills settle and free the reservation; cancels/rejections free what is left. Market orders carry a **protection price** (best offer ± 5%): the engine fills within it and cancels the rest, so a market buy can never cost more than was set aside | One user's orders span several engine shards, so checking in the engine would need cross-shard locking; conditional UPDATEs make concurrent orders safe without Java locks |
 | 39 | Milestone 6 details (Kiro's picks; owner may override): guests get $100,000 + 100 shares in 5 instruments picked from the account id, cost basis at the current price; token = HS256 JWT (24 h, subject = account id), secret from `GATEWAY_JWT_SECRET` (random per start if unset); token kept in localStorage (trade-off noted: readable by page scripts; acceptable for fake-money guests, no third-party scripts); WebSocket sign-in by an `auth` message, not the URL (keeps tokens out of logs); order ref (UUID) chosen by the browser and kept until success, so a retried or double-clicked order is placed once; ticket shows a loader with backdrop and locks while sending; 10 guest sessions per IP per hour; orders kept until the guest expires | Idempotent orders and blocked double submits (owner's standing preference); simple, stateless auth |
+| 40 | Live order book (owner's choice C): each engine shard publishes, every 500 ms, the **top 5 prices per side of every book that changed** (topic `depth`, `DepthBatch` ≤ 500 books per message), plus all its books every 60 s. The gateway keeps the latest per instrument and sends it to browsers that follow that instrument (`{"type":"depth","symbol":...}` on the WebSocket) | Same shape as the price feed (#34): simple, bounded load, no request channel back to the engine |
+| 41 | Milestone 7 details (Kiro's picks; owner may override): trend followers = 30% of taker orders trade in the direction of an instrument's recent fair-price moves (moving average); each taker order moves the maker's fair price 2 bps its way (price impact); sector news on average once a minute (checked each second), moving every instrument of one sector by 0.9–3% at once with immediate requotes, logged as `News: Energy +2.1%`; candles from `GET /api/candles/{symbol}?minutes=` (public, last 240 min on the page) and extended live in the browser from price changes; company name in the table opens `/instrument/:symbol`, the symbol button picks it for the ticket | Momentum and sector moves make charts look like a real market; reusing live prices for the current candle avoids another feed |
 
 ## Built so far (milestone 0)
 
@@ -160,6 +163,17 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - Browser check (headless Edge, real engine + gateway): started a demo; bought 5 ARA at the ask → filled at once; limit buy at $1 → Open with $5 set aside → cancelled → $0 set aside; market sold 3 ARA → filled, holding 2 with live P/L −$0.88; reload kept the session; no console errors; both themes checked.
 - Known: if the gateway's database commit fails after Kafka accepted the order (rare), the engine may trade an order the gateway doesn't know; a transactional outbox would close this gap (not done). Rows that never traded show $0.00 P/L because their cost basis is the price when the guest was created.
 
+## Built so far (milestone 7, instrument page and personalities)
+
+- `engine-core`: `OrderBook.topLevels(side, max)` → `DepthLevel(price, quantity, orders)`.
+- `contracts`: `BookDepth` (symbol, bids, asks, asOf; `LEVELS = 5`), `DepthBatch` (shard, sequence, full, books ≤ 500), `Topics.DEPTH`.
+- `engine-service`: `MatchingEngine` records changed books and `drainDepth(all)`; `EngineShard` has separate schedules for prices and depth (`engine.depth.flush-interval` 500 ms, `full-refresh-interval` 60 s) and a news queue; `EnginePublishers` groups the four publishers; `KafkaDepthPublisher` (key `shard-N`); topic `depth` (10 min / 64 MB). `MarketBots`: trend memory per instrument, trend-following takers (`engine.bots.trend-share` 0.3), price impact (`price-impact-bps` 2), `applyNews(sector, move)`. `NewsDesk` (seeded, `news-interval` 60 s, `news-max-move` 0.03) → `ShardedEngine.announce` → every shard. `EngineProperties` now `(shards, bots, prices: Feed, depth: Feed)`.
+- `gateway-service`: `DepthBoard` + `DepthBatchListener` (group `gateway-depth`, `latest`); WebSocket `depth` request/messages, pushed with each 100 ms flush; `CandleController` `GET /api/candles/{symbol}?minutes=` (1–1440, oldest first, public).
+- `frontend/src/app/instrument`: `InstrumentPage` (route `/instrument/:symbol`, route params as inputs via `withComponentInputBinding`; header with last/change/bid/ask/volume; selects the instrument in the ticket; follows its depth; page title), `PriceChart` (Lightweight Charts 5.4 candlesticks + volume, theme colours from CSS tokens and redrawn on theme change, TradingView attribution logo kept, updates only the last candle when possible, `fitContent` on full redraws, graceful fallback without canvas), `OrderBook` (5 sells above the spread, 5 buys below, depth bars), `applyTrade` (extends/creates 1-minute candles from live ticks). `PriceStreamService.followDepth/depthMessages`. `MarketStore.rowFor` now also tracks the instrument list (fixes rows asked for before instruments loaded).
+- Tests: engine 49 (incl. `PersonalitiesTest`: news moves only its sector, trend followers raise autocorrelation of price moves, impact, news desk), gateway 32 (depth over WebSocket, candles endpoint), Angular 61.
+- Browser check (headless Edge, real engine + gateway, ~2.5 min of trading): opened the busiest instrument (TASAA) from the table → chart with 8 one-minute candles + volume, order book with 3 levels per side (makers quote 3) and spread, ticket preselected after starting a demo; breadcrumb back works; both themes; no console errors. Engine log showed news ("Technology +1.8%", "Telecom −2.3%"). Fixed during the check: chart didn't fill its width (now `fitContent`), ticket quantity box overflowed the panel (grid `minmax(0, 1fr)`).
+- Bundle: initial 315 kB raw / 86 kB transferred; instrument page chunk 181 kB / 51 kB (mostly the chart library, loaded only on that page).
+
 ## Measured numbers
 
 | What | Result | How / where |
@@ -227,7 +241,7 @@ The original list (big table, live updates, state, order types, bots, login, Pos
 
 Left for later design steps:
 
-- Milestone 7: how the browser gets the live order book (depth) for one instrument (the engine would need to publish book depth; not designed yet).
+- Milestone 8: where the Playwright end-to-end tests run (locally only, or also in GitHub Actions with the whole stack started there). To ask the owner.
 - If the history writer must keep up with stress mode: COPY instead of INSERT, more `trades` partitions, time-partitioned tables. Only if needed; the demo rate is fine.
 - Possible engine speed-ups, only if measurements call for them: primitive-key maps instead of `HashMap<Long, …>`/`TreeMap<Long, …>` (boxing), reusing order objects.
 - Transactional outbox for order commands, if the rare "Kafka accepted, database commit failed" gap ever matters (milestone 6 known gap).

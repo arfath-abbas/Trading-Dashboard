@@ -9,25 +9,28 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Every flush interval (~100 ms), takes the rows that changed, saves them to Redis and pushes them
- * to subscribed browsers in one batch. A Redis outage is logged but does not stop live prices.
- * Also sends the WebSocket heartbeat.
+ * to subscribed browsers in one batch, and pushes changed order books to browsers following them.
+ * A Redis outage is logged but does not stop live prices. Also sends the WebSocket heartbeat.
  */
 public class PriceBroadcaster {
 
     private static final Logger log = LoggerFactory.getLogger(PriceBroadcaster.class);
 
     private final PriceBoard board;
+    private final DepthBoard depth;
     private final RedisPriceStore store;
     private final PriceStreamHandler stream;
 
-    public PriceBroadcaster(PriceBoard board, RedisPriceStore store, PriceStreamHandler stream) {
+    public PriceBroadcaster(PriceBoard board, DepthBoard depth, RedisPriceStore store, PriceStreamHandler stream) {
         this.board = board;
+        this.depth = depth;
         this.store = store;
         this.stream = stream;
     }
 
     @Scheduled(fixedRateString = "${gateway.flush-interval}")
     public void flush() {
+        stream.broadcastDepth(depth.drainChanges());
         List<InstrumentPrice> changes = board.drainChanges();
         if (changes.isEmpty()) {
             return;

@@ -219,8 +219,13 @@ export const MarketStore = signalStore(
       };
 
       return {
-        /** The row's live state; null until its first price arrives. */
+        /**
+         * The row's live state; null until its first price arrives. Reads the instrument list too,
+         * so a computed that asks before the instruments have loaded is re-run once they have
+         * (otherwise it would stay tied to the empty placeholder).
+         */
         rowFor(symbol: string): Signal<RowState | null> {
+          store.instruments();
           return store._rows.get(symbol)?.asReadonly() ?? empty;
         },
 

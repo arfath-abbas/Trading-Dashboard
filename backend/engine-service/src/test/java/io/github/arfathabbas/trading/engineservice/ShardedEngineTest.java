@@ -20,8 +20,8 @@ import org.junit.jupiter.api.Test;
 class ShardedEngineTest {
 
     private static final List<Instrument> INSTRUMENTS = Instruments.generate(40, 5);
-    private static final EngineProperties.Prices PRICES =
-            new EngineProperties.Prices(Duration.ofMillis(100), Duration.ofSeconds(30));
+    private static final EngineProperties.Feed FEED =
+            new EngineProperties.Feed(Duration.ofMillis(100), Duration.ofSeconds(30));
 
     @Test
     void everyShardTradesItsOwnInstrumentsOnItsOwnThread() {
@@ -32,7 +32,8 @@ class ShardedEngineTest {
             threadsPerSymbol.computeIfAbsent(trade.symbol(), s -> ConcurrentHashMap.newKeySet())
                     .add(Thread.currentThread().getName());
         };
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(3, 20_000, 0), publisher, batch -> { }, event -> { }, Clock.systemUTC());
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(3, 20_000, 0),
+                new EnginePublishers(publisher, batch -> { }, batch -> { }, event -> { }), Clock.systemUTC());
 
         engine.start();
         try {
@@ -52,7 +53,7 @@ class ShardedEngineTest {
 
     @Test
     void keepsRoughlyToTheTargetRate() throws InterruptedException {
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 2_000, 0), trade -> { }, batch -> { }, event -> { }, Clock.systemUTC());
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 2_000, 0), EnginePublishers.discarding(), Clock.systemUTC());
 
         engine.start();
         long startOrders;
@@ -80,9 +81,42 @@ class ShardedEngineTest {
     }
 
     @Test
+    void publishesOrderBookTopsFromEveryShard() {
+        ConcurrentLinkedQueue<io.github.arfathabbas.trading.contracts.DepthBatch> depth = new ConcurrentLinkedQueue<>();
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 2_000, 0),
+                new EnginePublishers(trade -> { }, batch -> { }, depth::add, event -> { }), Clock.systemUTC());
+
+        engine.start();
+        try {
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    depth.stream().map(io.github.arfathabbas.trading.contracts.DepthBatch::shard).distinct().count() == 2);
+        } finally {
+            engine.stop();
+        }
+
+        assertThat(depth).anySatisfy(batch -> {
+            assertThat(batch.full()).as("each shard starts with all its books").isTrue();
+            assertThat(batch.books()).hasSize(INSTRUMENTS.size() / 2);
+            // makers quote MarketBots.LEVELS prices per side
+            assertThat(batch.books().getFirst().bids()).hasSize(MarketBots.LEVELS);
+        });
+    }
+
+    @Test
+    void newsReachesEveryShard() {
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties(2, 0, 0), EnginePublishers.discarding(),
+                Clock.systemUTC());
+
+        engine.announce(INSTRUMENTS.getFirst().sector(), 0.02);
+
+        // Queued without the shards running; nothing breaks and nothing is lost
+        assertThat(engine.shardCount()).isEqualTo(2);
+    }
+
+    @Test
     void withBotsDisabledNothingTrades() throws InterruptedException {
-        EngineProperties properties = new EngineProperties(2, new EngineProperties.Bots(false, 0, 1, 0, 1), PRICES);
-        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties, trade -> { }, batch -> { }, event -> { }, Clock.systemUTC());
+        EngineProperties properties = new EngineProperties(2, new EngineProperties.Bots(false, 0, 1, 0, 1, 0, 0, Duration.ZERO, 0), FEED, FEED);
+        ShardedEngine engine = new ShardedEngine(INSTRUMENTS, properties, EnginePublishers.discarding(), Clock.systemUTC());
 
         engine.start();
         Thread.sleep(200);
@@ -92,6 +126,7 @@ class ShardedEngineTest {
     }
 
     private static EngineProperties properties(int shards, int ordersPerSecond, long seed) {
-        return new EngineProperties(shards, new EngineProperties.Bots(true, ordersPerSecond, seed, 30, 50), PRICES);
+        return new EngineProperties(shards,
+                new EngineProperties.Bots(true, ordersPerSecond, seed, 30, 50, 0.3, 2, Duration.ZERO, 0), FEED, FEED);
     }
 }

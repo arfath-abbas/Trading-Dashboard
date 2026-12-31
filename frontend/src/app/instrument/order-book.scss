@@ -1,0 +1,21 @@
+// Depth bars drawn behind each row, from the right, sized by --fill
+.level {
+  background-repeat: no-repeat;
+  background-position: right;
+  background-size: var(--fill, 0%) 100%;
+
+  &[data-side='sell'] {
+    background-image: linear-gradient(var(--flash-down), var(--flash-down));
+  }
+
+  &[data-side='buy'] {
+    background-image: linear-gradient(var(--flash-up), var(--flash-up));
+  }
+}
+
+.spread td {
+  text-align: center;
+  color: var(--text-muted);
+  font-family: var(--font-numbers);
+  font-size: 0.75rem;
+}

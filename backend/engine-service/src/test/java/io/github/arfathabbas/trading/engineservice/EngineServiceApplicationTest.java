@@ -107,6 +107,16 @@ class EngineServiceApplicationTest {
     }
 
     @Test
+    void orderBookTopsArePublishedPerShard() {
+        ConsumerRecord<String, String> first = consume(Topics.DEPTH, "depth-test", 1).getFirst();
+
+        JsonNode json = JsonMapper.builder().build().readTree(first.value());
+        assertThat(json.get("full").asBoolean()).isTrue();
+        assertThat(json.get("books")).hasSize(500);
+        assertThat(json.get("books").get(0).get("asks").get(0).get("quantity").asLong()).isPositive();
+    }
+
+    @Test
     void healthEndpointReportsUp() {
         assertThat(mvc.get().uri("/actuator/health"))
                 .hasStatusOk()

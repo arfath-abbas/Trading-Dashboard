@@ -211,6 +211,29 @@ class OrderBookTest {
     }
 
     @Nested
+    class Depth {
+
+        @Test
+        void topLevelsListTheBestPricesWithTotalsAndOrderCounts() {
+            book.submitLimit(1, Side.BUY, 990, 5);
+            book.submitLimit(2, Side.BUY, 1000, 3);
+            book.submitLimit(3, Side.BUY, 1000, 4);
+            book.submitLimit(4, Side.BUY, 980, 1);
+            book.submitLimit(5, Side.SELL, 1010, 2);
+
+            assertThat(book.topLevels(Side.BUY, 2)).containsExactly(
+                    new DepthLevel(1000, 7, 2),
+                    new DepthLevel(990, 5, 1));
+            assertThat(book.topLevels(Side.SELL, 5)).containsExactly(new DepthLevel(1010, 2, 1));
+        }
+
+        @Test
+        void emptySideHasNoLevels() {
+            assertThat(book.topLevels(Side.SELL, 5)).isEmpty();
+        }
+    }
+
+    @Nested
     class Validation {
 
         @Test

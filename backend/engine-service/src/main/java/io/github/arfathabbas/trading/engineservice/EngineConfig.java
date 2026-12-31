@@ -1,5 +1,6 @@
 package io.github.arfathabbas.trading.engineservice;
 
+import io.github.arfathabbas.trading.contracts.DepthBatch;
 import io.github.arfathabbas.trading.contracts.Instruments;
 import io.github.arfathabbas.trading.contracts.OrderEvent;
 import io.github.arfathabbas.trading.contracts.PriceBatch;
@@ -44,6 +45,12 @@ class EngineConfig {
         return topic(Topics.PRICES, Duration.ofMinutes(10), 64 * MB, 16 * MB);
     }
 
+    /** Order book tops: only the latest matter, so keep just 10 minutes. */
+    @Bean
+    NewTopic depthTopic() {
+        return topic(Topics.DEPTH, Duration.ofMinutes(10), 64 * MB, 16 * MB);
+    }
+
     /** Users' commands: small, and kept a day so orders sent while the engine is down still arrive. */
     @Bean
     NewTopic ordersTopic() {
@@ -82,9 +89,20 @@ class EngineConfig {
     }
 
     @Bean
+    DepthPublisher depthPublisher(KafkaTemplate<String, DepthBatch> kafka) {
+        return new KafkaDepthPublisher(kafka);
+    }
+
+    @Bean
     ShardedEngine shardedEngine(EngineProperties properties, TradePublisher trades, PricePublisher prices,
-            OrderEventPublisher orderEvents, Clock clock) {
-        return new ShardedEngine(Instruments.all(), properties, trades, prices, orderEvents, clock);
+            DepthPublisher depth, OrderEventPublisher orderEvents, Clock clock) {
+        return new ShardedEngine(Instruments.all(), properties,
+                new EnginePublishers(trades, prices, depth, orderEvents), clock);
+    }
+
+    @Bean
+    NewsDesk newsDesk(ShardedEngine engine, EngineProperties properties) {
+        return new NewsDesk(engine::announce, Instruments.all(), properties.bots());
     }
 
     @Bean

@@ -1,6 +1,6 @@
 import { Observable, Subject } from 'rxjs';
 import { UserMessage } from '../trading/trading.models';
-import { Instrument, PriceRow, PricesMessage } from './market.models';
+import { DepthMessage, Instrument, PriceRow, PricesMessage } from './market.models';
 import { StreamEvent } from './price-stream.service';
 
 /** Stand-in for PriceStreamService in tests: lets a test push messages and connection events. */
@@ -29,6 +29,17 @@ export class FakePriceStream {
 
   authenticate(token: string | null): void {
     this.token = token;
+  }
+
+  readonly depth = new Subject<DepthMessage>();
+  followed: (string | null)[] = [];
+
+  followDepth(symbol: string | null): void {
+    this.followed.push(symbol);
+  }
+
+  depthMessages(): Observable<DepthMessage> {
+    return this.depth.asObservable();
   }
 }
 

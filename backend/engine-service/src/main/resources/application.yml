@@ -41,6 +41,17 @@ engine:
     seed: 42
     busy-instruments: 300
     busy-weight: 50
+    # Personalities (#15): 30% of taker orders follow the trend; each taker order moves the fair
+    # price 2 basis points its way; sector news about once a minute, moving a sector up to 3%
+    trend-share: 0.3
+    price-impact-bps: 2
+    news-interval: 60s
+    news-max-move: 0.03
+  depth:
+    # Each shard publishes the order books that changed this often (#40) ...
+    flush-interval: 500ms
+    # ... and all of its books this often
+    full-refresh-interval: 60s
   prices:
     # Each shard publishes the prices that changed this often (#34) ...
     flush-interval: 100ms

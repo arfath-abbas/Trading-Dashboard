@@ -1,7 +1,9 @@
 package io.github.arfathabbas.trading.gateway.stream;
 
+import io.github.arfathabbas.trading.contracts.BookDepth;
 import io.github.arfathabbas.trading.contracts.Instrument;
 import io.github.arfathabbas.trading.contracts.InstrumentPrice;
+import io.github.arfathabbas.trading.gateway.prices.DepthBoard;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
 import io.github.arfathabbas.trading.gateway.security.GuestTokens;
 import io.github.arfathabbas.trading.gateway.stream.StreamMessages.AuthenticatedMessage;
@@ -47,15 +49,17 @@ public class PriceStreamHandler extends TextWebSocketHandler {
 
     private final Map<String, Client> clients = new ConcurrentHashMap<>();
     private final PriceBoard board;
+    private final DepthBoard depth;
     private final JsonMapper json;
     private final GuestTokens tokens;
     private final Set<String> knownSymbols;
     private final int maxSubscribedSymbols;
     private volatile Consumer<UUID> onAuthenticated = account -> { };
 
-    public PriceStreamHandler(PriceBoard board, JsonMapper json, GuestTokens tokens, List<Instrument> instruments,
-            int maxSubscribedSymbols) {
+    public PriceStreamHandler(PriceBoard board, DepthBoard depth, JsonMapper json, GuestTokens tokens,
+            List<Instrument> instruments, int maxSubscribedSymbols) {
         this.board = board;
+        this.depth = depth;
         this.json = json;
         this.tokens = tokens;
         this.knownSymbols = Set.copyOf(instruments.stream().map(Instrument::symbol).toList());
@@ -89,6 +93,8 @@ public class PriceStreamHandler extends TextWebSocketHandler {
         }
         if (StreamMessages.AUTH.equals(request.type())) {
             authenticate(client, request.token());
+        } else if (StreamMessages.DEPTH.equals(request.type())) {
+            followDepth(client, request.symbol());
         } else if (StreamMessages.SUBSCRIBE.equals(request.type()) && request.symbols() != null) {
             subscribe(client, request.symbols());
         } else {
@@ -109,6 +115,32 @@ public class PriceStreamHandler extends TextWebSocketHandler {
         }
         client.symbols = Set.copyOf(symbols);
         send(client, PricesMessage.snapshot(board.snapshot(symbols)));
+    }
+
+    /** One order book per connection (the instrument page on screen); null or unknown stops it. */
+    private void followDepth(Client client, String symbol) {
+        if (symbol == null || !Instrument.isValidSymbol(symbol) || !knownSymbols.contains(symbol)) {
+            client.depthSymbol = null;
+            return;
+        }
+        client.depthSymbol = symbol;
+        send(client, StreamMessages.DepthMessage.of(symbol, depth.get(symbol)));
+    }
+
+    /** Sends each browser following one of these books its new snapshot. */
+    public void broadcastDepth(List<BookDepth> changed) {
+        if (changed.isEmpty()) {
+            return;
+        }
+        Map<String, BookDepth> bySymbol = new java.util.HashMap<>();
+        changed.forEach(book -> bySymbol.put(book.symbol(), book));
+        for (Client client : clients.values()) {
+            String symbol = client.depthSymbol;
+            BookDepth book = symbol == null ? null : bySymbol.get(symbol);
+            if (book != null) {
+                send(client, StreamMessages.DepthMessage.of(symbol, book));
+            }
+        }
     }
 
     private void authenticate(Client client, String token) throws IOException {
@@ -213,6 +245,8 @@ public class PriceStreamHandler extends TextWebSocketHandler {
         private volatile Set<String> symbols = Set.of();
         /** Set once the browser sends a valid token. */
         private volatile UUID account;
+        /** The order book this browser follows, if any. */
+        private volatile String depthSymbol;
 
         private Client(WebSocketSession session) {
             this.session = session;

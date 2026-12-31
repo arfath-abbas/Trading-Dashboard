@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { MarketRow } from './market-row';
 import { FRAME_SCHEDULER, MarketStore } from './market.store';
 import { PriceStreamService } from './price-stream.service';
@@ -17,6 +18,7 @@ describe('MarketRow', () => {
       imports: [MarketRow],
       providers: [
         provideHttpClient(),
+        provideRouter([]),
         provideHttpClientTesting(),
         { provide: PriceStreamService, useValue: stream },
         { provide: FRAME_SCHEDULER, useValue: frames.schedule },

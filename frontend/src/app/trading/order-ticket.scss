@@ -28,7 +28,8 @@ form {
 
 .fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  // minmax(0, …) lets the inputs shrink to the column instead of overflowing the card
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -44,6 +45,8 @@ form {
   }
 
   input {
+    width: 100%;
+    min-width: 0;
     height: 2rem;
     padding: 0 0.5rem;
     border: 1px solid var(--border);

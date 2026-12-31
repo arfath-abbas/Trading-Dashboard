@@ -48,6 +48,7 @@ gateway:
     prices-group-id: gateway-prices
     history-group-id: gateway-history
     order-events-group-id: gateway-order-events
+    depth-group-id: gateway-depth
   guests:
     # A guest account and its token last this long (#17)
     lifetime: 24h
