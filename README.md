@@ -99,7 +99,7 @@ CI runs all three on every push and pull request (`.github/workflows/ci.yml`); t
 
 ## Deploy
 
-- **Frontend:** Vercel (free Hobby plan), built from `frontend/` with `frontend/vercel.json`. Set `BACKEND_ORIGIN` to the gateway's address in the Vercel project.
+- **Frontend:** Vercel (free Hobby plan), built from `frontend/` with `frontend/vercel.json`. The gateway's address is set in that file (`BACKEND_ORIGIN`; a Vercel environment variable of the same name overrides it).
 - **Backend:** container images for amd64 and arm64 (`backend/Dockerfile`), published to GitHub Container Registry by CI on every green push to `main`, and run on a free Oracle Cloud ARM server behind Caddy (free HTTPS) with a free DuckDNS name.
 
 Step by step: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).

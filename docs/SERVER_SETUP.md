@@ -133,7 +133,7 @@ errors, port 80 isn't reachable (go back to step 2).
 
 1. Vercel → **Add New → Project** → import `arfath-abbas/Trading-Dashboard`.
 2. **Root Directory:** `frontend`. Framework preset: **Other**. Build settings come from `frontend/vercel.json`.
-3. **Environment variable:** `BACKEND_ORIGIN` = `https://arfath-trading.duckdns.org` (no trailing slash). The build stops with a message if it's missing.
+3. **Backend address:** nothing to set if you reserved the DuckDNS name `arfath-trading`: `frontend/vercel.json` already builds with `https://arfath-trading.duckdns.org`. For another name, change it there (or set an environment variable `BACKEND_ORIGIN` in Vercel, which wins over the file; no trailing slash).
 4. Deploy. The project name decides the address (e.g. `trading-dashboard-arfath.vercel.app`).
 5. Put that address in the server's settings, then restart:
    - `~/trading-dashboard/deploy/trading-dashboard/.env`: `GATEWAY_ALLOWED_ORIGINS=https://<that-address>`, then `docker compose up -d`
