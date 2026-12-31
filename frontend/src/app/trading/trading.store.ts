@@ -172,8 +172,13 @@ export const TradingStore = signalStore(
           .pipe(finalize(() => patchState(store, { submitting: false })))
           .subscribe({
             next: (order) => {
-              const others = store.orders().filter((o) => o.orderRef !== order.orderRef);
-              patchState(store, { orders: [order, ...others], nextOrderRef: newRef() });
+              // The live feed can report the order (even filled) before this reply arrives; that
+              // version is newer than the 202 reply, so keep it rather than going back to "Sending"
+              const known = store.orders().some((o) => o.orderRef === order.orderRef);
+              patchState(store, {
+                orders: known ? store.orders() : [order, ...store.orders()],
+                nextOrderRef: newRef(),
+              });
             },
             error: (error: unknown) =>
               patchState(store, { ticketError: problemMessage(error, 'The order could not be placed.') }),

@@ -109,30 +109,54 @@ public class TradingService {
             throw new TradingException(HttpStatus.BAD_REQUEST, "Order too large", "An order can be worth at most $10,000,000.");
         }
 
-        return transaction.execute(status -> {
-            Instant now = clock.instant();
-            long reserve = side == OrderSide.BUY ? price * quantity : 0;
-            OrderRow order = new OrderRow(ref, account, symbol, side, type, price, quantity, 0, 0, reserve,
-                    OrderRow.PENDING, null, null, now, now);
-            if (!orders.insertPending(order)) {
-                OrderRow existing = orders.find(ref).orElseThrow();
-                if (!existing.accountId().equals(account)) {
-                    throw TradingException.refTaken();
-                }
-                return existing.toView(); // the same order sent twice
-            }
-            if (side == OrderSide.BUY && !accounts.reserveCash(account, reserve)) {
-                AccountView view = account(account);
-                throw TradingException.notEnoughCash(reserve, view.cashCents() - view.reservedCashCents());
-            }
-            if (side == OrderSide.SELL && !accounts.reserveShares(account, symbol, quantity)) {
-                long free = account(account).positions().stream().filter(p -> p.symbol().equals(symbol))
-                        .mapToLong(p -> p.quantity() - p.reservedQuantity()).sum();
-                throw TradingException.notEnoughShares(symbol, quantity, free);
-            }
+        Instant now = clock.instant();
+        OrderRow order = new OrderRow(ref, account, symbol, side, type, price, quantity, 0, 0,
+                side == OrderSide.BUY ? price * quantity : 0, OrderRow.PENDING, null, null, now, now);
+        OrderRow existing = transaction.execute(status -> reserve(order));
+        if (existing != null) {
+            return existing.toView(); // the same order sent twice
+        }
+        // Sent only after the order is committed: the engine answers within milliseconds, and its
+        // events must find the order, or they would be skipped and the order would stay PENDING
+        try {
             send(OrderCommand.place(ref.toString(), account.toString(), symbol, side, type, price, quantity, now));
-            return order.toView();
-        });
+        } catch (TradingException e) {
+            undo(ref);
+            throw e;
+        }
+        return order.toView();
+    }
+
+    /** Stores the order and sets aside its cash or shares. Returns the stored order if this ref was already used. */
+    private OrderRow reserve(OrderRow order) {
+        if (!orders.insertPending(order)) {
+            OrderRow existing = orders.find(order.ref()).orElseThrow();
+            if (!existing.accountId().equals(order.accountId())) {
+                throw TradingException.refTaken();
+            }
+            return existing;
+        }
+        UUID account = order.accountId();
+        if (order.side() == OrderSide.BUY && !accounts.reserveCash(account, order.reservedCashCents())) {
+            AccountView view = account(account);
+            throw TradingException.notEnoughCash(order.reservedCashCents(), view.cashCents() - view.reservedCashCents());
+        }
+        if (order.side() == OrderSide.SELL && !accounts.reserveShares(account, order.symbol(), order.quantity())) {
+            long free = account(account).positions().stream().filter(p -> p.symbol().equals(order.symbol()))
+                    .mapToLong(p -> p.quantity() - p.reservedQuantity()).sum();
+            throw TradingException.notEnoughShares(order.symbol(), order.quantity(), free);
+        }
+        return null;
+    }
+
+    /** The order could not be sent: free what it set aside and forget it, so a retry with the same ref places it. */
+    private void undo(UUID ref) {
+        transaction.executeWithoutResult(status -> orders.lock(ref)
+                .filter(o -> OrderRow.PENDING.equals(o.status()))
+                .ifPresent(o -> {
+                    release(o);
+                    orders.delete(ref);
+                }));
     }
 
     /** Asks the engine to cancel an open order; the CANCELLED event then frees what was set aside. */

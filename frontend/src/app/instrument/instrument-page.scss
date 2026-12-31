@@ -45,9 +45,18 @@
   gap: 1rem;
 }
 
+// The name and the figures fill in after the first paint; their space is fixed up front, so
+// nothing below them moves when they arrive (layout shift)
+.identity {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
 h2 {
   margin: 0;
   font-size: 1.25rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .code {
@@ -58,6 +67,8 @@ h2 {
 .sector {
   margin: 0.25rem 0 0;
   color: var(--text-muted);
+  // Filled in once the instrument list arrives; keep its line so the panels below don't jump
+  min-height: 1lh;
 }
 
 .figures {
@@ -73,6 +84,7 @@ h2 {
   dd {
     margin: 0;
     font-family: var(--font-numbers);
+    white-space: nowrap;
   }
 
   .big {
@@ -86,6 +98,15 @@ h2 {
 
   .change[data-direction='down'] {
     color: var(--down);
+  }
+}
+@media (max-width: 700px) {
+  // Fixed columns: the row count depends on the screen width, not on the numbers shown
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: 0.5rem 1rem;
+    width: 100%;
   }
 }
 

@@ -133,6 +133,21 @@ describe('TradingStore', () => {
     expect(store.nextOrderRef()).not.toBe(firstRef);
   });
 
+  it('keeps a fill that arrived over the WebSocket before the order reply', () => {
+    setUp();
+    signIn();
+    const ref = store.nextOrderRef();
+
+    store.placeOrder({ symbol: 'NOVA', side: 'BUY', type: 'MARKET', priceCents: null, quantity: 5 });
+    const request = http.expectOne('/api/orders');
+    stream.user.next({ type: 'account', account: ACCOUNT, orders: [order(ref, 'FILLED')] });
+    request.flush(order(ref), { status: 202, statusText: 'Accepted' });
+
+    expect(store.orders()).toHaveLength(1);
+    expect(store.orders()[0].status).toBe('FILLED');
+    expect(store.nextOrderRef()).not.toBe(ref);
+  });
+
   it('keeps the order ref after a failure, so a retry cannot place the order twice', () => {
     setUp();
     signIn();

@@ -42,14 +42,18 @@ function canDrawCanvas(document: Document): boolean {
 @Component({
   selector: 'app-price-chart',
   template: `
-    <div #host class="chart" role="img" [attr.aria-label]="label()"></div>
+    <!-- Not role="img": the library puts its attribution link inside, and a link can't sit inside an image -->
+    <p class="visually-hidden">{{ label() }}</p>
+    <div #host class="chart"></div>
     @if (failed()) {
       <p class="chart-fallback">The chart can't be drawn in this browser.</p>
     }
   `,
   styles: `
-    :host { display: block; position: relative; }
-    .chart { height: 100%; min-height: 18rem; }
+    /* The canvas sits in an absolutely placed box, so resizing it can't change the size it follows
+       (otherwise the library's ResizeObserver can loop and the browser reports an error) */
+    :host { display: block; position: relative; min-height: 18rem; }
+    .chart { position: absolute; inset: 0; }
     .chart-fallback { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: var(--text-muted); }
   `,
 })

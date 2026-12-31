@@ -44,6 +44,10 @@ class OrderRepository {
         return jdbc.query("SELECT * FROM orders WHERE ref = ? FOR UPDATE", ROW, ref).stream().findFirst();
     }
 
+    void delete(UUID ref) {
+        jdbc.update("DELETE FROM orders WHERE ref = ?", ref);
+    }
+
     void markOpen(UUID ref, long runId, Instant now) {
         jdbc.update("UPDATE orders SET status = 'OPEN', run_id = ?, updated_at = ? WHERE ref = ? AND status = 'PENDING'",
                 runId, Timestamp.from(now), ref);

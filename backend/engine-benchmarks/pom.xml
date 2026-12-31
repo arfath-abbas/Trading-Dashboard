@@ -16,6 +16,8 @@
 
     <properties>
         <jmh.version>1.37</jmh.version>
+        <!-- Benchmarks aren't covered by tests; they measure the tested engine-core -->
+        <jacoco.skip>true</jacoco.skip>
     </properties>
 
     <dependencies>

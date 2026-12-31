@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -35,6 +36,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.socket.CloseStatus;
@@ -67,6 +69,9 @@ class TradingIntegrationTest extends IntegrationTest {
 
     @Autowired
     private PriceBoard board;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private KafkaProducer<String, String> producer;
     private KafkaConsumer<String, String> commands;
@@ -216,6 +221,34 @@ class TradingIntegrationTest extends IntegrationTest {
 
         assertThat(awaitOrder(ref, "CANCELLED").get("reason").asString()).isEqualTo("Cancelled by user");
         assertThat(json(get("/api/account")).get("reservedCashCents").asLong()).isZero();
+    }
+
+    @Test
+    void anEngineThatAnswersAtOnceFindsTheOrderAlreadyStored() throws Exception {
+        UUID ref = UUID.randomUUID();
+        CountDownLatch listening = new CountDownLatch(1);
+        // The engine runs on its own thread and answers the moment the command arrives, as the real one does
+        CompletableFuture<Boolean> storedWhenSent = CompletableFuture.supplyAsync(() -> {
+            await().atMost(Duration.ofSeconds(20)).until(() -> {
+                commands.poll(Duration.ofMillis(100)).forEach(r -> seen.add(JSON.readValue(r.value(), OrderCommand.class)));
+                return !commands.assignment().isEmpty();
+            });
+            listening.countDown();
+            OrderCommand placed = commandsFor(ref, 1).getFirst();
+            boolean stored = jdbc.queryForObject("SELECT count(*) FROM orders WHERE ref = ?", Long.class, ref) == 1;
+            try {
+                send(OrderEvent.accepted(placed, 10, 1, Instant.now()));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            return stored;
+        });
+        assertThat(listening.await(30, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(place(ref, "BUY", "LIMIT", 5_000L, 10)).hasStatus(HttpStatus.ACCEPTED);
+
+        assertThat(storedWhenSent.get(30, TimeUnit.SECONDS)).as("order committed before the engine saw it").isTrue();
+        awaitOrder(ref, "OPEN");
     }
 
     @Test

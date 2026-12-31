@@ -2,7 +2,7 @@
 
 A real-time Angular trading dashboard backed by its own Spring Boot **order matching engine** (a mini stock exchange). Bots trade 10,000 made-up instruments; every price on screen comes from a real trade the engine made.
 
-> **Status:** milestone 5. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. The Angular market watch shows all 10,000 instruments in a virtual-scrolling table with search, sector filter, sorting, flashing price changes and dark/light themes, and streams live prices only for the rows on screen. One click starts a demo account ($100,000 of play money, JWT-secured): place limit and market orders, which go through a pre-trade risk check and Kafka to the engine; fills, holdings and live profit/loss update over the WebSocket. API docs at `/swagger-ui.html` on the gateway. Each instrument has its own page with a live candlestick chart (TradingView Lightweight Charts) and the live order book. Bots include trend followers and react to random sector news. Tests, performance report, architecture diagram and demo come next.
+> **Status:** milestone 8. Market-maker and taker bots trade 10,000 made-up companies on a sharded engine (one thread per group of instruments, no locks). The engine publishes every trade to Kafka for history, plus a conflated "latest prices" feed every 100 ms; the gateway serves those prices to browsers over WebSocket (with Redis as a cache) and stores trades and one-minute candles in Postgres. The Angular market watch shows all 10,000 instruments in a virtual-scrolling table with search, sector filter, sorting, flashing price changes and dark/light themes, and streams live prices only for the rows on screen. One click starts a demo account ($100,000 of play money, JWT-secured): place limit and market orders, which go through a pre-trade risk check and Kafka to the engine; fills, holdings and live profit/loss update over the WebSocket. API docs at `/swagger-ui.html` on the gateway. Each instrument has its own page with a live candlestick chart (TradingView Lightweight Charts) and the live order book. Bots include trend followers and react to random sector news. Unit, integration and end-to-end tests (with accessibility checks) run in CI; see the [performance report](docs/PERFORMANCE.md). Deployment, architecture diagram and demo come next.
 
 ## Measured so far
 
@@ -13,6 +13,10 @@ On a laptop (AMD Ryzen AI 9 HX PRO 375, JDK 25):
 | Order book throughput (one thread, JMH, mixed limit/cancel/market flow) | ~8.6 million orders/s |
 | Whole engine in stress mode (4 shards, bots flat out, every trade published to Kafka) | ~8.7 million orders/s, ~735,000 trades/s |
 | Gateway live prices while the engine makes ~650,000 trades/s | keeps up (Kafka lag ≈ 0), thanks to the conflated price feed |
+| Market watch in the browser | 10,000 rows, 47 in the page at a time, 60 fps while updating |
+| Lighthouse, production build, desktop | performance 99, accessibility 100 |
+
+More in the [performance report](docs/PERFORMANCE.md).
 
 Run them yourself (from `backend/`):
 
@@ -78,8 +82,16 @@ The engine runs a calm 5,000 orders/s by default. Change it with `ENGINE_BOT_RAT
 ## Tests
 
 ```sh
-cd backend && ./mvnw verify          # unit + Testcontainers tests (needs Podman/Docker running) + JaCoCo report
+cd backend && ./mvnw verify          # unit + Testcontainers tests (needs Podman/Docker running); fails below 80% line coverage (JaCoCo)
 cd frontend && npm test -- --watch=false
 ```
 
-CI runs both on every push and pull request (`.github/workflows/ci.yml`).
+End-to-end tests (Playwright, with axe-core accessibility checks) run against the whole real stack. Start Kafka, Redis, Postgres, the engine and the gateway as in "Run locally", then:
+
+```sh
+cd frontend && npm run e2e           # starts or reuses the Angular dev server on 4200
+```
+
+Locally they use the installed Microsoft Edge (no browser download). The demo allows 10 new guest sessions per address per hour; for repeated runs start the gateway with `GATEWAY_GUESTS_PERADDRESSPERHOUR=1000`.
+
+CI runs all three on every push and pull request (`.github/workflows/ci.yml`); the end-to-end job starts Kafka, Redis and Postgres as service containers.
