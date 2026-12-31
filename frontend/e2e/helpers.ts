@@ -11,10 +11,13 @@ export async function openMarketWatch(page: Page): Promise<void> {
     .toBe(true);
 }
 
+/** Where the tests call the API directly: the gateway's site if it differs from the app's (see playwright.config.ts). */
+const api = process.env['E2E_API_URL'] ?? '';
+
 /** The instrument with the most volume so far, so its book and chart have something to show. */
 export async function busiestSymbol(request: APIRequestContext): Promise<string> {
-  const instruments: { symbol: string }[] = await (await request.get('/api/instruments')).json();
-  const summary: { volume: number[] } = await (await request.get('/api/prices/summary')).json();
+  const instruments: { symbol: string }[] = await (await request.get(`${api}/api/instruments`)).json();
+  const summary: { volume: number[] } = await (await request.get(`${api}/api/prices/summary`)).json();
   let best = 0;
   summary.volume.forEach((v, i) => {
     if (v > summary.volume[best]) {

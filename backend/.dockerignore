@@ -1,0 +1,4 @@
+# The image only needs the service jars; keep sources, caches and other build output out of the build context
+*
+!engine-service/target/engine-service-*-SNAPSHOT.jar
+!gateway-service/target/gateway-service-*-SNAPSHOT.jar

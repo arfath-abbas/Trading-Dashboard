@@ -1,0 +1,31 @@
+# Shared front door for every project on the server (#45, #46): Caddy takes ports 80/443, gets and
+# renews free HTTPS certificates by itself, and forwards each project's address to that project's
+# containers over the shared "edge" network. Each project adds one file to sites/.
+#
+#   cp .env.example .env   # then fill it in
+#   docker compose up -d
+#   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile   # after changing a site file
+name: edge
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 128m
+    networks:
+      - edge
+networks:
+  edge:
+    name: edge
+volumes:
+  caddy-data:
+  caddy-config:

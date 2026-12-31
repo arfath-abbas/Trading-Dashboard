@@ -1,6 +1,7 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import { Observable, Subject, defer, filter, repeat, retry, share, timeout, timer } from 'rxjs';
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
+import { GATEWAY_ORIGIN, webSocketUrl } from '../backend';
 import { UserMessage } from '../trading/trading.models';
 import { DepthMessage, PricesMessage, ServerMessage, SubscribeMessage } from './market.models';
 
@@ -29,7 +30,8 @@ type Incoming = ServerMessage | UserMessage | DepthMessage;
 type Outgoing = SubscribeMessage | AuthMessage | DepthRequest;
 
 /**
- * The one WebSocket to the gateway (/ws/prices on the same host; the dev server proxies it).
+ * The one WebSocket to the gateway: /ws/prices on the gateway's site in production (#44), or on this
+ * page's site in development, where the dev server forwards it.
  *
  * {@link watch} says which symbols the browser shows right now, and {@link authenticate} which
  * guest is signed in; both are sent on every change and again after each reconnect. Price
@@ -39,6 +41,7 @@ type Outgoing = SubscribeMessage | AuthMessage | DepthRequest;
  */
 @Injectable({ providedIn: 'root' })
 export class PriceStreamService {
+  private readonly gatewayOrigin = inject(GATEWAY_ORIGIN);
   private readonly events = new Subject<StreamEvent>();
   private socket: WebSocketSubject<Outgoing | Incoming> | null = null;
   private open = false;
@@ -134,7 +137,6 @@ export class PriceStreamService {
   }
 
   private url(): string {
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    return `${scheme}://${location.host}/ws/prices`;
+    return webSocketUrl(this.gatewayOrigin, '/ws/prices', location);
   }
 }

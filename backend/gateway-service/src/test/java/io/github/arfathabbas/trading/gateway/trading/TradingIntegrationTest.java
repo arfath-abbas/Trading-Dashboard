@@ -10,7 +10,11 @@ import io.github.arfathabbas.trading.contracts.OrderEvent;
 import io.github.arfathabbas.trading.contracts.Topics;
 import io.github.arfathabbas.trading.gateway.IntegrationTest;
 import io.github.arfathabbas.trading.gateway.prices.PriceBoard;
+import io.github.arfathabbas.trading.gateway.security.GuestRateLimiter;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -73,6 +77,9 @@ class TradingIntegrationTest extends IntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private GuestRateLimiter limiter;
+
     private KafkaProducer<String, String> producer;
     private KafkaConsumer<String, String> commands;
     private String token;
@@ -109,6 +116,22 @@ class TradingIntegrationTest extends IntegrationTest {
         assertThat(account.get("reservedCashCents").asLong()).isZero();
         assertThat(account.get("positions")).hasSize(5);
         assertThat(account.get("positions").get(0).get("quantity").asLong()).isEqualTo(100);
+    }
+
+    @Test
+    void guestLimitCountsTheVisitorBehindTheProxyNotTheProxy() throws Exception {
+        // A real HTTP call (not MockMvc), so it goes through Tomcat, which reads X-Forwarded-For.
+        // It comes from 127.0.0.1, which counts as a trusted proxy, like Caddy on the private network
+        String visitor = "203.0.113." + (1 + new java.util.Random().nextInt(250));
+        int before = limiter.attempts(visitor);
+        HttpResponse<String> response = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/session"))
+                        .header("X-Forwarded-For", visitor)
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(201);
+        assertThat(limiter.attempts(visitor)).isEqualTo(before + 1);
     }
 
     @Test

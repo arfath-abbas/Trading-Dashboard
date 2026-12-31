@@ -1,0 +1,13 @@
+# Trading Dashboard: the API, the live WebSocket and the API docs go to the gateway; anything else
+# (someone opening the address in a browser) is sent to the app on Vercel. The engine, Kafka,
+# Redis, Postgres and the gateway's /actuator stay private.
+{$TRADING_HOST} {
+	@gateway path /api/* /ws/* /swagger-ui.html /swagger-ui/* /v3/api-docs /v3/api-docs/*
+	handle @gateway {
+		# Caddy passes WebSocket upgrades through and adds X-Forwarded-For with the visitor's address
+		reverse_proxy trading-gateway:8080
+	}
+	handle {
+		redir https://{$TRADING_FRONTEND}{uri}
+	}
+}

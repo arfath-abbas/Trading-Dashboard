@@ -33,6 +33,10 @@ springdoc:
 
 server:
   port: 8080
+  # Behind Caddy (#45) the visitor's address comes in X-Forwarded-For. Tomcat only believes that
+  # header from private-network addresses (the proxy), so visitors can't fake it; the per-address
+  # guest limit then counts visitors, not the proxy
+  forward-headers-strategy: native
   # The instrument list is ~1 MB of JSON; gzip makes it a fraction of that
   compression:
     enabled: true

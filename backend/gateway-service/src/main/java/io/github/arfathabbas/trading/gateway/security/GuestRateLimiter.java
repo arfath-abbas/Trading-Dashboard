@@ -40,4 +40,10 @@ public class GuestRateLimiter {
                         : new Window(current.start(), current.count() + 1));
         return window.count() <= maxPerWindow;
     }
+
+    /** Attempts from {@code address} in its current window (0 if none). */
+    public int attempts(String address) {
+        Window window = windows.get(address);
+        return window == null || window.start().plus(WINDOW).isBefore(clock.instant()) ? 0 : window.count();
+    }
 }

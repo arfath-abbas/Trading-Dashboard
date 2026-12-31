@@ -1,0 +1,115 @@
+# Trading Dashboard on the shared server (#46). Needs the "edge" network from deploy/caddy.
+#
+#   cp .env.example .env   # then fill it in
+#   docker compose pull && docker compose up -d
+#
+# Memory caps keep this project to about 3.2 GB of the server's 12 GB, leaving room for the other
+# two projects. The JVMs size their heap at 75% of their container's cap (see backend/Dockerfile).
+# Nothing here publishes a port: only Caddy is reachable from outside, and only the gateway joins
+# its network.
+name: trading-dashboard
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    mem_limit: 768m
+    networks: [internal]
+
+  redis:
+    image: redis:8.12
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    networks: [internal]
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB"]
+    environment:
+      POSTGRES_DB: trading
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trading -d trading"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    networks: [internal]
+
+  engine:
+    image: ghcr.io/arfath-abbas/trading-engine:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ENGINE_SHARDS: 2
+      # Calm demo rate for a server shared by three projects (#16)
+      ENGINE_BOT_RATE: ${ENGINE_BOT_RATE:-1000}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    mem_limit: 1g
+    networks: [internal]
+
+  gateway:
+    image: ghcr.io/arfath-abbas/trading-gateway:${TAG:-latest}
+    # Caddy reaches it by this name over the edge network
+    container_name: trading-gateway
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/trading
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      GATEWAY_JWT_SECRET: ${GATEWAY_JWT_SECRET:?set GATEWAY_JWT_SECRET in .env}
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:?set GATEWAY_ALLOWED_ORIGINS in .env}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    mem_limit: 768m
+    networks: [internal, edge]
+
+networks:
+  internal: {}
+  edge:
+    external: true
+    name: edge
+
+volumes:
+  kafka-data:
+  postgres-data:

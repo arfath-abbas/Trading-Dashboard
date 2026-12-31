@@ -86,7 +86,7 @@ public class SecurityConfig {
         return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
     }
 
-    /** Lets a frontend on another site (e.g. Cloudflare Pages, milestone 9) call the API. */
+    /** Lets the frontend on another site (Vercel, #44) call the API. */
     @Bean
     CorsConfigurationSource corsConfigurationSource(GatewayProperties properties) {
         CorsConfiguration cors = new CorsConfiguration();

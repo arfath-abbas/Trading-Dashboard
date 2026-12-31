@@ -16,7 +16,8 @@ Update this file after every decision.
 - **Milestone 7 (instrument page with live chart and order book, bot personalities): built and verified locally** on 31 Dec 2026 (see milestone 7 notes).
 - **Milestone 8 (quality): built and verified locally** on 31 Dec 2026 (see milestone 8 notes). The e2e CI job has not run on GitHub yet.
 - Milestones 0–7 are committed and pushed by the owner (last: `2a788df`). Milestone 8 is not yet committed (check `git log` before assuming).
-- Next: milestone 9 (deploy).
+- **Milestone 9 (deploy), code side: built and verified locally** on 31 Dec 2026 (see milestone 9 notes). Not deployed: no Oracle account yet. The `images` CI job hasn't run on GitHub yet.
+- Next: the owner creates the Oracle account, then follows `docs/SERVER_SETUP.md` with Kiro's help; after that, README diagram, demo GIF and resume line.
 
 ## About the owner
 
@@ -91,6 +92,9 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 | 41 | Milestone 7 details (Kiro's picks; owner may override): trend followers = 30% of taker orders trade in the direction of an instrument's recent fair-price moves (moving average); each taker order moves the maker's fair price 2 bps its way (price impact); sector news on average once a minute (checked each second), moving every instrument of one sector by 0.9–3% at once with immediate requotes, logged as `News: Energy +2.1%`; candles from `GET /api/candles/{symbol}?minutes=` (public, last 240 min on the page) and extended live in the browser from price changes; company name in the table opens `/instrument/:symbol`, the symbol button picks it for the ticket | Momentum and sector moves make charts look like a real market; reusing live prices for the current candle avoids another feed |
 | 42 | **Playwright end-to-end tests run locally and in GitHub Actions against the full real stack** (owner's choice A): Kafka, Redis, Postgres as service containers, engine and gateway jars, Angular dev server. Rejected: B (local only; nobody notices when they break), C (CI against a fake backend; conflicts with #6) | Catches real integration bugs (it found two in its first runs, see milestone 8 notes); green e2e badge for recruiters |
 | 43 | Milestone 8 details (Kiro's picks; owner may override): **commit the order, then send it to Kafka** (was: send inside the transaction). The engine answers in milliseconds, and its ACCEPTED event could arrive before the commit, find no order and be skipped, leaving the order "Sending" for ever (found by the e2e test). If the send fails, the order is deleted and what it set aside is freed, so a retry with the same ref places it. The browser keeps a newer WebSocket version of an order rather than the older POST reply. **JaCoCo gate: 80% line coverage per module** in `mvnw verify` (benchmarks module skipped). E2E tests share one guest session per file (10 per address per hour, #39); CI raises the limit with `GATEWAY_GUESTS_PERADDRESSPERHOUR`. Lighthouse and axe are run against a production build; dev-server Lighthouse numbers are not quoted | Fixes a real race; keeps quality measurable in CI |
+| 44 | **Frontend on Vercel (Hobby plan, free), no paid domain** (owner's decision, replaces Cloudflare Pages in milestone 9). Address: a free `*.vercel.app` name. Hobby is for personal, non-commercial use, which fits a portfolio demo. Vercel only hosts the Angular files; the backend still runs on the shared server, and the browser talks to it directly over HTTPS/WSS (so the gateway allows the Vercel address as an origin, and the app needs a configurable backend address) | Owner deploys on Vercel already and has no budget for a domain |
+| 45 | **Backend HTTPS address: a free DuckDNS name + Caddy on the server** (owner's choice A). Caddy gets and renews free Let's Encrypt certificates by itself and forwards `/api` and `/ws` to the gateway; one Caddy can serve all three projects, each with its own DuckDNS name; ports 80 and 443 must be open on the server. Rejected: Cloudflare quick tunnel (random address that changes on every restart), IP-based names like sslip.io (shows the IP, untidy). Server status (31 Dec 2026): **not set up yet**; the owner will set it up with step-by-step guidance | Free, stable address, no domain to buy |
+| 46 | **The shared server is set up from this workspace, as a guide written for all three projects** (owner's choice A; takes over invoice-financing decision #7, which that workspace's notes still need to be told about). Guide: `docs/SERVER_SETUP.md`; deploy files in `deploy/`. Kiro's picks (owner may override): Ubuntu LTS arm64 on the Oracle Always Free ARM server; **Docker Engine + compose plugin** on the server (free, the most common setup; Podman stays on the laptop); one shared **Caddy** stack on a Docker network `edge`, each project its own compose stack with its own Kafka/Redis/Postgres (simple to reason about; sharing them between projects is an open decision); images on **GHCR** for amd64 + arm64, built by GitHub Actions on every push to `main` after the tests pass; memory caps per container with the JVM heap at 75% of its container. Oracle account: the owner hit a problem signing up and will retry later | Trading Dashboard is closest to deploying; one guide avoids three designs |
 
 ## Built so far (milestone 0)
 
@@ -190,6 +194,17 @@ Decisions #17–#25 were chosen by Kiro (its recommendations) at the owner's req
 - Tests: backend 119 (contracts 11, engine-core 26, engine-service 49, gateway 33), Angular 62, e2e 13 (passed 3 runs in a row locally, ~20 s each).
 - Measurement tools kept outside the repo (`%TEMP%\pw`): Lighthouse 13.9 via Node API with Edge, a tiny static server with gzip + `/api` and `/ws` forwarding for the production build, layout-shift and update-rate scripts.
 - Known: on phones the instrument page's main column scrolls inside a short box, so the order book sits below the fold (the layout was designed for desktop). New gap from the commit-then-send order: if the gateway dies between commit and send, the order stays PENDING with its reservation until the guest expires; a transactional outbox would close this and the older gap (see Open decisions).
+## Built so far (milestone 9, deploy: code side)
+
+- Frontend: `src/app/backend.ts`: `GATEWAY_ORIGIN` token (from the build-time constant `BACKEND_ORIGIN`, set with `ng build --define "BACKEND_ORIGIN='https://…'"`; empty = same site, as in dev and e2e), `gatewayInterceptor` (prefixes `/api/…`; runs after `authInterceptor`, which matches on paths), `webSocketUrl` (used by `PriceStreamService`). `frontend/vercel.json`: build refuses to run without `BACKEND_ORIGIN`, SPA fallback to `index.html`, a year's caching for hashed JS/CSS/fonts, nosniff/referrer/frame headers. `package.json` engines node 24.x (Vercel reads it). Playwright: `E2E_BASE_URL` (test a running site, no dev server) and `E2E_API_URL` (where helpers call the API).
+- Gateway: `server.forward-headers-strategy: native`, so behind Caddy the per-address guest limit counts visitors (Tomcat only believes X-Forwarded-For from private-network addresses). `GuestRateLimiter.attempts(address)`. New integration test over real HTTP with X-Forwarded-For.
+- `backend/Dockerfile` (one file, `--build-arg MODULE=engine-service|gateway-service`): layer split runs on the build platform, final stage only copies files (arm64 builds without emulation; checked by building arm64 on the laptop), eclipse-temurin 25 JRE, user 10001, heap 75% of the container cap, exit on OOM. `backend/.dockerignore` sends only the two jars. Images ~400 MB.
+- CI `images` job (push to `main`, after backend + frontend + e2e): builds each jar, buildx amd64 + arm64, pushes `ghcr.io/arfath-abbas/trading-engine` and `trading-gateway` as `latest` and the commit SHA, GitHub Actions layer cache. Actions: docker/setup-buildx-action v4, login-action v4, build-push-action v7.
+- `deploy/caddy/` (shared, #46): `compose.yaml` (Caddy 2, ports 80/443, network `edge`, 128 MB), `Caddyfile` (email + `import sites/*.caddy`), `sites/trading-dashboard.caddy` (`/api`, `/ws`, Swagger → `trading-gateway:8080`; everything else redirects to the Vercel site; `/actuator` stays private), `.env.example`.
+- `deploy/trading-dashboard/`: `compose.yaml` (Kafka 768 MB with 384 MB heap, Redis 128 MB with 64 MB maxmemory, Postgres 512 MB with 128 MB shared buffers, engine 1 GB at 1,000 orders/s, gateway 768 MB; only the gateway joins `edge`; no published ports; secrets required from `.env`), `.env.example`.
+- `docs/SERVER_SETUP.md`: accounts, instance, ports (security list + the image's iptables), DuckDNS, swap, Docker Engine, Caddy, deploy, Vercel, end-to-end check, update/rollback by SHA tag, memory budget, idle-reclaim rule, adding a project. README: Deploy section and `deploy` folder.
+- Verified locally: the images ran in Podman with the compose settings and caps (all healthy; engine started in 6 s, gateway 8 s; memory at 1,000 orders/s: Kafka 427 MB, engine 375 MB, gateway 454 MB, Postgres 75 MB, Redis 11 MB); a build with `BACKEND_ORIGIN=http://localhost:8080` served from another port passed all 13 e2e tests cross-site; an unknown origin got 403 on REST and on the WebSocket handshake; Caddy with the real site file in front of the gateway: API 200, Swagger 200/302, WebSocket 101, `/actuator/health` and app paths redirected to Vercel; the same-site e2e run still passes. Tests: backend 120, Angular 66, e2e 13.
+- Known: the engine reported ~2,200 orders/s for a few seconds right after start despite the 1,000 limit (catch-up after startup or news requotes); harmless, not investigated.
 ## Measured numbers
 
 | What | Result | How / where |
@@ -218,7 +233,7 @@ Laptop numbers vary by power mode (a 1-fork run gave 9.1 M ± 3.3 M). Re-measure
 6. Guest login (JWT), order entry (REST + OpenAPI), My orders, risk check, Positions with live P&L.
 7. Instrument detail page: candlestick chart and live order book view; bot personalities (trend followers, sector news).
 8. Quality: Playwright e2e, 80%+ JaCoCo, accessibility pass, Lighthouse, performance report numbers.
-9. Deploy (arm64 images on GHCR, frontend on Cloudflare Pages, backend on the shared Oracle server once that's set up), README with diagram, demo GIF, resume line.
+9. Deploy (arm64 images on GHCR, frontend on Vercel (#44), backend on the shared Oracle server once that's set up), README with diagram, demo GIF, resume line.
 
 Stretch goals: amend/IOC/FOK orders.
 
@@ -234,7 +249,7 @@ Stretch goals: amend/IOC/FOK orders.
 
 ## Free hosting facts (checked during planning; re-check before relying on them)
 
-- Frontend: Cloudflare Pages / Netlify / GitHub Pages.
+- Frontend: **Vercel Hobby (chosen, #44)**: free, personal non-commercial use only; about 100 GB transfer a month (checked Dec 2026). Vercel rewrites aren't a reliable way to forward our WebSocket to an outside server, so the browser connects to the backend directly. Alternatives were Cloudflare Pages / Netlify / GitHub Pages.
 - Backends + Kafka + Redis: one Oracle Cloud Always Free ARM server (2 CPU / 12 GB RAM since June 2026), **shared with the other 2 projects**. Keep JVM memory lean and images arm64-compatible. The shared server setup is decided in the invoice-financing workspace; don't set up cloud hosting here until asked.
 - No managed Kafka on a free tier (Aiven's free Kafka is retired on 16 Jan 2027). Self-host a single-node Kafka (KRaft).
 - Upstash Redis free tier (500K commands/month) is too small for live price ticks. Self-host Redis.
@@ -259,7 +274,7 @@ The original list (big table, live updates, state, order types, bots, login, Pos
 
 Left for later design steps:
 
-- Milestone 9 (deploy): image build/push to GHCR (arm64), frontend hosting on Cloudflare Pages and its `/api` + `/ws` routing to the server, JVM heap limits, secrets (`GATEWAY_JWT_SECRET`), demo bot rate on the shared server. To ask the owner.
+- Milestone 9 (deploy): the Oracle account isn't created yet (sign-up problem, owner retries later). Whether the three projects should share one Kafka/Postgres/Redis on the server to save memory (decide when the second project deploys). Tell the invoice-financing workspace about #46; image build/push to GHCR (arm64), JVM heap limits, secrets (`GATEWAY_JWT_SECRET`), demo bot rate on the shared server.
 - If the history writer must keep up with stress mode: COPY instead of INSERT, more `trades` partitions, time-partitioned tables. Only if needed; the demo rate is fine.
 - Possible engine speed-ups, only if measurements call for them: primitive-key maps instead of `HashMap<Long, …>`/`TreeMap<Long, …>` (boxing), reusing order objects.
 - Transactional outbox for order commands, if the rare gaps ever matter: gateway dies between commit and Kafka send (order stuck PENDING), or a send that timed out but was delivered (engine trades an order the gateway deleted). Since milestone 8 the order is committed before it is sent (#43).

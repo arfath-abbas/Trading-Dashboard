@@ -38,6 +38,7 @@ java -jar engine-service/target/engine-service-0.1.0-SNAPSHOT.jar --spring.profi
 | `frontend` | Angular app |
 | `docker-compose.yml` | Kafka, Redis and Postgres for local development |
 | `scripts` | `dev-up.ps1` / `dev-down.ps1`: the same services with plain Podman on Windows (no compose tool needed) |
+| `deploy` | Server files: the shared Caddy front door and this project's compose stack (see [server setup](docs/SERVER_SETUP.md)) |
 | `docs` | Project notes and decisions |
 
 ## Prerequisites
@@ -95,3 +96,10 @@ cd frontend && npm run e2e           # starts or reuses the Angular dev server o
 Locally they use the installed Microsoft Edge (no browser download). The demo allows 10 new guest sessions per address per hour; for repeated runs start the gateway with `GATEWAY_GUESTS_PERADDRESSPERHOUR=1000`.
 
 CI runs all three on every push and pull request (`.github/workflows/ci.yml`); the end-to-end job starts Kafka, Redis and Postgres as service containers.
+
+## Deploy
+
+- **Frontend:** Vercel (free Hobby plan), built from `frontend/` with `frontend/vercel.json`. Set `BACKEND_ORIGIN` to the gateway's address in the Vercel project.
+- **Backend:** container images for amd64 and arm64 (`backend/Dockerfile`), published to GitHub Container Registry by CI on every green push to `main`, and run on a free Oracle Cloud ARM server behind Caddy (free HTTPS) with a free DuckDNS name.
+
+Step by step: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md).

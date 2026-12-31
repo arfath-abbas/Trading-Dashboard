@@ -9,6 +9,9 @@ import { defineConfig, devices } from '@playwright/test';
  * Playwright's own Chromium.
  */
 const ci = !!process.env['CI'];
+// Test an app that is already running somewhere else (e.g. the Vercel site) instead of starting
+// the dev server: E2E_BASE_URL=https://….vercel.app E2E_API_URL=https://….duckdns.org npm run e2e
+const deployed = process.env['E2E_BASE_URL'];
 
 export default defineConfig({
   testDir: './e2e',
@@ -21,7 +24,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: ci ? [['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:4200',
+    baseURL: deployed ?? 'http://localhost:4200',
     viewport: { width: 1600, height: 1000 },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -32,10 +35,12 @@ export default defineConfig({
       use: ci ? { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 } } : { channel: 'msedge' },
     },
   ],
-  webServer: {
-    command: 'npm start -- --port 4200',
-    url: 'http://localhost:4200',
-    reuseExistingServer: !ci,
-    timeout: 180_000,
-  },
+  webServer: deployed
+    ? undefined
+    : {
+        command: 'npm start -- --port 4200',
+        url: 'http://localhost:4200',
+        reuseExistingServer: !ci,
+        timeout: 180_000,
+      },
 });
