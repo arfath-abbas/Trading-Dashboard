@@ -26,7 +26,7 @@ jobs:
   launch:
     name: Create the Oracle ARM server
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 350
     env:
       OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
       OCI_USER: ${{ secrets.OCI_USER }}
@@ -89,10 +89,15 @@ jobs:
             if [ -z "$v" ] || [ "$v" = "null" ]; then echo "A needed value is missing (AD, VCN, subnet or image)."; exit 1; fi
           done
 
-          for round in 1 2; do
+          # Keep trying for about 5.5 hours (the job limit is 6). --no-retry makes each attempt fail fast
+          # instead of the tool retrying quietly for minutes, so we get many attempts, like the console.
+          END=$(( $(date +%s) + 19800 ))
+          ATTEMPT=0
+          while [ "$(date +%s)" -lt "$END" ]; do
+            ATTEMPT=$((ATTEMPT + 1))
             for shape in '{"ocpus":2,"memoryInGBs":12}' '{"ocpus":1,"memoryInGBs":6}'; do
-              echo "Round $round, $shape"
-              if OUT=$(oci compute instance launch --availability-domain "$AD" --compartment-id "$C" \
+              echo "Attempt $ATTEMPT, $shape"
+              if OUT=$(oci --no-retry compute instance launch --availability-domain "$AD" --compartment-id "$C" \
                   --shape VM.Standard.A1.Flex --shape-config "$shape" --display-name "$NAME" \
                   --image-id "$IMAGE" --subnet-id "$SUBNET" --assign-public-ip true \
                   --boot-volume-size-in-gbs 100 --ssh-authorized-keys-file key.pub 2>&1); then
@@ -107,5 +112,7 @@ jobs:
                 echo "  a different error, stopping:"; echo "$OUT" | head -20; exit 1
               fi
             done
+            sleep 20
           done
-          echo "No capacity this time; the next scheduled run tries again."
+          echo "No capacity after $ATTEMPT attempts. Starting the next run."
+          gh workflow run oracle-retry.yml --repo "$GITHUB_REPOSITORY" --ref "${GITHUB_REF_NAME}"
